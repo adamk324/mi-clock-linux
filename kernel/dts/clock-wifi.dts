@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * clock-ui.dts plus the Wi-Fi part of the chip ("consys"): its memory, power
+ * switch, reset, supplies and the serial link that carries its firmware.
+ * Values are the ones of mt8167.dtsi and mt8167-xiaomi-x04g.dts in the kernel.
+ */
+#include "clock-ui.dts"
+#include <dt-bindings/power/mt8167-power.h>
+#include <dt-bindings/reset/mediatek,mt8167-wdt.h>
+
+/ {
+	model = "Xiaomi Mi Smart Clock (Wi-Fi)";
+
+	reserved-memory {
+		/* Shared with the chip's own processor. 2 MiB, 2 MiB aligned. */
+		consys_memory: wifi@54200000 {
+			compatible = "mediatek,consys-reserve-memory";
+			reg = <0 0x54200000 0 0x200000>;
+			no-map;
+		};
+	};
+
+	soc {
+		syscon@10006000 {
+			compatible = "mediatek,mt8167-scpsys", "syscon", "simple-mfd";
+			reg = <0 0x10006000 0 0x1000>;
+
+			/* Only this switch: the display's is on, and must stay on. */
+			spm: power-controller {
+				compatible = "mediatek,mt8167-power-controller";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				power-domain@MT8167_POWER_DOMAIN_CONN {
+					reg = <MT8167_POWER_DOMAIN_CONN>;
+					#power-domain-cells = <0>;
+					mediatek,infracfg = <&infracfg>;
+				};
+			};
+		};
+
+		/* Used for its reset lines. The bootloader's watchdog is off. */
+		toprgu: watchdog@10007000 {
+			compatible = "mediatek,mt8167-wdt";
+			reg = <0 0x10007000 0 0x1000>;
+			#reset-cells = <1>;
+		};
+
+		pinctrl@10005000 {
+			gps_default: gps-default-pins { };
+			gps_init: gps-init-pins { };
+			gps_high: gps-high-pins { };
+			gps_low: gps-low-pins { };
+		};
+
+		pwrap@1000f000 {
+			pmic {
+				regulators {
+					wifi_1v8: vcn18 {
+						regulator-always-on;
+					};
+					wifi_3v5: vcn35 {
+						regulator-always-on;
+					};
+				};
+			};
+		};
+
+		btif@1100e000 {
+			compatible = "mediatek,btif";
+			reg = <0 0x1100e000 0 0x1000>,
+			      <0 0x11000380 0 0x80>,
+			      <0 0x11000400 0 0x80>;
+			interrupts = <GIC_SPI 107 IRQ_TYPE_LEVEL_LOW>,
+				     <GIC_SPI 94 IRQ_TYPE_LEVEL_LOW>,
+				     <GIC_SPI 95 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&topckgen CLK_TOP_BTIF>, <&topckgen CLK_TOP_APDMA>;
+			clock-names = "btifc", "apdmac";
+		};
+
+		consys@18070000 {
+			compatible = "mediatek,mt8167-consys";
+			reg = <0 0x18070000 0 0x0200>, <0 0x10000000 0 0x2000>;
+			interrupts = <GIC_SPI 195 IRQ_TYPE_LEVEL_LOW>,
+				     <GIC_SPI 197 IRQ_TYPE_LEVEL_LOW>;
+			power-domains = <&spm MT8167_POWER_DOMAIN_CONN>;
+			resets = <&toprgu MT8167_TOPRGU_CONN_MCU_RST>;
+			reset-names = "connsys";
+			memory-region = <&consys_memory>;
+			vcn18-supply = <&wifi_1v8>;
+			vcn35-supply = <&wifi_3v5>;
+			pinctrl-names = "default", "gps_lna_state_init",
+					"gps_lna_state_oh", "gps_lna_state_ol";
+			pinctrl-0 = <&gps_default>;
+			pinctrl-1 = <&gps_init>;
+			pinctrl-2 = <&gps_high>;
+			pinctrl-3 = <&gps_low>;
+		};
+
+		wifi@180f0000 {
+			compatible = "mediatek,wifi";
+			reg = <0 0x180f0000 0 0x005c>;
+			interrupts = <GIC_SPI 196 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&topckgen CLK_TOP_APDMA>;
+			clock-names = "wifi-dma";
+		};
+	};
+};
