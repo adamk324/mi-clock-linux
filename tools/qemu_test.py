@@ -80,13 +80,14 @@ def main():
         p = lambda n: os.path.join(tmp, n).replace("\\", "/")
         subprocess.run(machine(f",dumpdtb={p('virt.dtb')}"), check=True, capture_output=True)
         tree = fdt.parse(read(p("virt.dtb")))
-        tree.child("memory@40000000").props["reg"] = struct.pack(">2Q", 0x40000000, 0x14000000)
+        clock = fdt.parse(read(kdir, "clock-min.dtb"))
+        tree.child("memory@40000000").props["reg"] = clock.child("memory@40000000").props["reg"]
+        tree.children.append(clock.child("reserved-memory"))
         chosen = tree.child("chosen")
         cells = {"#address-cells": struct.pack(">I", 2), "#size-cells": struct.pack(">I", 2)}
         chosen.props.update(cells, ranges=b"")
         chosen.props.pop("stdout-path", None)
-        clock = fdt.parse(read(kdir, "clock-min.dtb")).child("chosen")
-        chosen.children.append(clock.child("framebuffer@7f2c0000"))
+        chosen.children.append(clock.child("chosen").child("framebuffer@7f2c0000"))
 
         blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), read(kdir, "Image"),
                              read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio"), tree,

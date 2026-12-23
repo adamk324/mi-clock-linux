@@ -30,7 +30,8 @@ at a time, and the log is on the clock's screen from the first moment:
 | 4 | the touch panel, as `/dev/input/event0` | `clock-touch.dtb` |
 
 The kernel has **no storage driver**, so it cannot change the clock's Android.
-Linux uses 306 MiB of the RAM so far. Sound, Wi-Fi, Bluetooth, storage and
+Add `--append memtest=4` to
+`mkboot.py` to have the kernel test all its RAM at start-up. Sound, Wi-Fi, Bluetooth, storage and
 graphics acceleration come later.
 
 ## Build

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Xiaomi Mi Smart Clock (X04G), only the hardware that has been seen working
- * on a real clock: one block of RAM, the interrupt controller, the CPU timer
+ * on a real clock: the RAM, the interrupt controller, the CPU timer
  * and the bootloader's framebuffer. Nothing else can be probed, so nothing
  * else can hang.
  */
@@ -30,10 +30,30 @@
 		};
 	};
 
-	/* Ends below the firmware's memory: 0x54400000 (log) and 0x54600000 (ATF). */
+	/*
+	 * 1 GiB, less what the bootloader reserves. It gives Android this list in
+	 * /proc/device-tree/reserved-memory. The top 13 MiB are left out here:
+	 * 0x7f2c0000 framebuffer, 0x7f9c0000 secure firmware, 0x7ffc0000 its log.
+	 */
 	memory@40000000 {
 		device_type = "memory";
-		reg = <0 0x40000000 0 0x14000000>;
+		reg = <0 0x40000000 0 0x3f2c0000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		logs@54400000 {
+			reg = <0 0x54400000 0 0x100000>;
+			no-map;
+		};
+
+		firmware@54600000 {
+			reg = <0 0x54600000 0 0x30000>;
+			no-map;
+		};
 	};
 
 	cpus {
