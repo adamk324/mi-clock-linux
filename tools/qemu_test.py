@@ -91,7 +91,8 @@ def main():
 
         blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), read(kdir, "Image"),
                              read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio"), tree,
-                             f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0"))
+                             f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0"),
+                             ui=read(kdir, "clock-ui"))
         # QEMU keeps its own device tree in the first MiB, so the shim goes after it.
         with open(p("shim"), "wb") as f:
             f.write(blob[:4096])

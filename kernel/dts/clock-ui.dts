@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * clock-touch.dts plus the backlight and the real-time clock in the power chip.
+ */
+#include "clock-touch.dts"
+
+/ {
+	model = "Xiaomi Mi Smart Clock";
+
+	/* No label: without a phandle the driver turns the light on by itself. */
+	backlight {
+		compatible = "pwm-backlight";
+		pwms = <&disp_pwm 0 1000000>;
+		enable-gpios = <&pio 43 GPIO_ACTIVE_HIGH>;
+		brightness-levels = <0 16 32 48 64 80 96 112 128 144 160 176 192 208 224 240 255>;
+		default-brightness-level = <11>;
+	};
+
+	soc {
+		/*
+		 * The PWM's second clock is a gate below the display's own clock.
+		 * The driver turns its clocks off while it starts, and Linux would
+		 * then turn off the display's too, as it knows no other user. The
+		 * bootloader left that gate on, so name a harmless clock instead.
+		 */
+		disp_pwm: pwm@1100f000 {
+			compatible = "mediatek,mt8167-disp-pwm", "mediatek,mt8173-disp-pwm";
+			reg = <0 0x1100f000 0 0x1000>;
+			clocks = <&topckgen CLK_TOP_PWM_MM>, <&clk26m>;
+			clock-names = "main", "mm";
+			#pwm-cells = <2>;
+		};
+
+		pwrap@1000f000 {
+			pmic {
+				rtc {
+					compatible = "mediatek,mt6392-rtc", "mediatek,mt6323-rtc";
+				};
+			};
+		};
+	};
+};

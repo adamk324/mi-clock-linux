@@ -2,7 +2,7 @@ name: build
 on:
   push:
     branches: [main]
-    paths: ['kernel/**', '.github/workflows/build.yml']
+    paths: ['kernel/**', 'ui/**', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -18,7 +18,7 @@ jobs:
       - name: Install the cross compiler
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ccache gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev
+          sudo apt-get install -y -qq ccache gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev python3-pil
       - uses: actions/cache@v4
         with:
           path: .ccache
@@ -29,6 +29,8 @@ jobs:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CROSS_COMPILE: ccache aarch64-linux-gnu-
         run: kernel/build.sh
+      - name: Build the touch interface
+        run: ui/build.sh
       - name: Fetch Alpine Linux and check its checksum
         run: |
           . kernel/source.env

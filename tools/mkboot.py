@@ -42,20 +42,23 @@ def align(n, a):
     return (n + a - 1) & ~(a - 1)
 
 
-def overlay():
+def overlay(ui=None, timezone="UTC0"):
     """Our own files, unpacked over Alpine's."""
     c = Cpio()
     c.add("dev", stat.S_IFDIR | 0o755)
     c.add("dev/console", stat.S_IFCHR | 0o600, dev=(5, 1))
     c.add("init", stat.S_IFREG | 0o755, read(ROOT, "rootfs", "init").replace(b"\r\n", b"\n"))
+    c.add("timezone", stat.S_IFREG | 0o644, timezone.encode() + b"\n")
+    if ui:
+        c.add("clock-ui", stat.S_IFREG | 0o755, ui)
     return c.finish()
 
 
-def build_blob(shim, image, rootfs, tree, cmdline):
+def build_blob(shim, image, rootfs, tree, cmdline, **files):
     if image[0x38:0x3C] != b"ARM\x64":
         raise SystemExit("not an arm64 Linux Image")
     image_size, = struct.unpack_from("<Q", image, 16)       # includes .bss
-    initrd = rootfs + overlay()
+    initrd = rootfs + overlay(**files)
     initrd_at = align(KERNEL + max(image_size, len(image)), 0x200000)
     dtb_at = align(initrd_at + len(initrd), 0x200000)
 
@@ -103,13 +106,16 @@ def main():
     ap.add_argument("--kernel-dir", default=os.path.join(ROOT, "out", "kernel"))
     ap.add_argument("--dtb", default="clock-min.dtb")
     ap.add_argument("--append", default="", help="more kernel command line")
+    ap.add_argument("--timezone", default="UTC0",
+                    help="POSIX time zone, for example CET-1CEST,M3.5.0,M10.5.0/3")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
     blob, layout = build_blob(
         read(ROOT, "out", "shim.bin"), read(a.kernel_dir, "Image"),
         read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio"), fdt.parse(read(a.kernel_dir, a.dtb)),
-        f"{CMDLINE} {a.append}".strip())
+        f"{CMDLINE} {a.append}".strip(),
+        ui=read(a.kernel_dir, "clock-ui"), timezone=a.timezone)
     img = boot_image(gzip.compress(blob, 9, mtime=0), read(a.stock))
     with open(a.out, "wb") as f:
         f.write(img)
