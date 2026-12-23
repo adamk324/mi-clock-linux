@@ -3,9 +3,10 @@
 Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
 MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 
-**Status (2026-12-24): all three images below work on a real clock.** Alpine Linux
-runs on all four CPU cores, shows its log on the clock's screen, and gives a root
-shell over the USB cable.
+**Status (2026-12-24): all four images below work on a real clock.** Alpine Linux
+runs on all four CPU cores, shows its log on the clock's screen, gives a root shell
+over the USB cable, and reads the touch panel. Two rounds of taps on the corners
+and the middle of the screen landed where they should.
 
 ## Approach
 
@@ -26,9 +27,11 @@ at a time, and the log is on the clock's screen from the first moment:
 | 1 | nothing: the hardware above | `clock-min.dtb`, `nr_cpus=1` |
 | 2 | the other three CPU cores | `clock-min.dtb` |
 | 3 | a shell on the USB port | `clock-usb.dtb` |
+| 4 | the touch panel, as `/dev/input/event0` | `clock-touch.dtb` |
 
 The kernel has **no storage driver**, so it cannot change the clock's Android.
-Touch, sound, Wi-Fi, Bluetooth, storage and graphics acceleration come later.
+Linux uses 306 MiB of the RAM so far. Sound, Wi-Fi, Bluetooth, storage and
+graphics acceleration come later.
 
 ## Build
 
@@ -41,6 +44,7 @@ boot/build.sh
 python tools/mkboot.py --stock boot.bin --append nr_cpus=1 --out out/clock-1.img
 python tools/mkboot.py --stock boot.bin --out out/clock-2.img
 python tools/mkboot.py --stock boot.bin --dtb clock-usb.dtb --out out/clock-3.img
+python tools/mkboot.py --stock boot.bin --dtb clock-touch.dtb --out out/clock-4.img
 ```
 
 `boot.bin` is your own clock's boot partition; the image header is copied from
@@ -54,7 +58,7 @@ Only on an unlocked X04G, with a full backup of its eMMC:
 fastboot boot out/clock-1.img
 ```
 
-With image 3, the clock appears on the PC as a USB serial port after about 50
+With images 3 and 4, the clock appears on the PC as a USB serial port after about 50
 seconds. Open it in any terminal program, or run single commands from Windows:
 
 ```
