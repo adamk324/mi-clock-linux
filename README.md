@@ -3,7 +3,8 @@
 Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
 MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 
-**Status (2026-12-23): new project, not yet booted on a clock.**
+**Status (2026-12-23): image 1 below boots on a real clock, to Alpine Linux on its
+screen. Images 2 and 3 have not been tried on the clock yet.**
 
 ## Approach
 
