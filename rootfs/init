@@ -32,16 +32,20 @@ timer_works() {
 files_work() {
 	head -c 33554432 /dev/urandom > /tmp/a && cp /tmp/a /tmp/b && cmp /tmp/a /tmp/b && rm /tmp/a /tmp/b
 }
-cores_work() {	# every core that is on hashes the same data
+busy() { awk '/^cpu[0-9]/ {print $1, $2 + $4}' /proc/stat; }
+cores_work() {	# one worker per core hashes the same data; every core must get work
 	head -c 8388608 /dev/urandom > /tmp/data; want=$(sha256sum < /tmp/data)
-	for n in $(seq 0 $(($(nproc) - 1))); do
-		for i in 1 2 3 4; do
-			[ "$(taskset -c "$n" sha256sum < /tmp/data)" = "$want" ] || { echo "core $n"; return 1; }
+	busy > /tmp/before; pids=
+	for n in $(seq "$(nproc)"); do
+		for i in $(seq 20); do
+			[ "$(sha256sum < /tmp/data)" = "$want" ] || { echo "wrong result"; return 1; }
 		done &
-		eval "p$n=$!"
+		pids="$pids $!"
 	done
-	for n in $(seq 0 $(($(nproc) - 1))); do eval "wait \$p$n" || return 1; done
-	rm /tmp/data
+	for p in $pids; do wait "$p" || return 1; done
+	busy > /tmp/after; rm /tmp/data
+	idle=$(awk 'NR == FNR {t[$1] = $2; next} $2 - t[$1] < 10 {printf "%s ", $1}' /tmp/before /tmp/after)
+	[ -z "$idle" ] || { echo "did no work: $idle"; return 1; }
 }
 echo "$(nproc) of $(ls -d /sys/devices/system/cpu/cpu[0-9]* | wc -l) CPU cores on, $(free -m | awk '/^Mem/ {print $2}') MiB of RAM"
 check "timer" timer_works

@@ -19,11 +19,12 @@ import time
 import zlib
 
 import fdt
-from mkboot import BLOB, CMDLINE, ROOT, build_blob, read
+from mkboot import BLOB, CMDLINE, KERNEL, ROOT, build_blob, read
 
 QEMU = os.environ.get("QEMU", r"C:\Program Files\qemu\qemu-system-aarch64.exe"
                       if os.name == "nt" else "qemu-system-aarch64")
 FB, W, H = 0x7F2C0000, 480, 800
+SHIM = 0x40100000
 
 
 def machine(extra="", smp=4):
@@ -90,13 +91,17 @@ def main():
         blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), read(kdir, "Image"),
                              read(kdir, "rootfs.cpio"), tree,
                              f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0"))
-        with open(p("blob"), "wb") as f:
-            f.write(blob)
+        # QEMU keeps its own device tree in the first MiB, so the shim goes after it.
+        with open(p("shim"), "wb") as f:
+            f.write(blob[:4096])
+        with open(p("linux"), "wb") as f:
+            f.write(blob[KERNEL - BLOB:])
         log = os.path.splitext(a.out)[0] + ".log"
         q = subprocess.Popen(machine() + [
             "-serial", f"file:{log}", "-no-reboot",
-            "-device", f"loader,file={p('blob')},addr={BLOB:#x},force-raw=on",
-            "-device", f"loader,addr={BLOB:#x},cpu-num=0",
+            "-device", f"loader,file={p('shim')},addr={SHIM:#x},force-raw=on",
+            "-device", f"loader,file={p('linux')},addr={KERNEL:#x},force-raw=on",
+            "-device", f"loader,addr={SHIM:#x},cpu-num=0",
             "-qmp", f"tcp:127.0.0.1:{a.port},server,nowait"])
         try:
             time.sleep(a.seconds)
