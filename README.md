@@ -3,9 +3,9 @@
 Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
 MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 
-**Status (2026-12-23): images 1 and 2 below boot on a real clock, to Alpine Linux
-on its screen. With all four CPU cores on, the timer, memory and per-core checks
-pass. Image 3 has not been tried on the clock yet.**
+**Status (2026-12-24): all three images below work on a real clock.** Alpine Linux
+runs on all four CPU cores, shows its log on the clock's screen, and gives a root
+shell over the USB cable.
 
 ## Approach
 
@@ -54,6 +54,15 @@ Only on an unlocked X04G, with a full backup of its eMMC:
 fastboot boot out/clock-1.img
 ```
 
+With image 3, the clock appears on the PC as a USB serial port after about 50
+seconds. Open it in any terminal program, or run single commands from Windows:
+
+```
+powershell -ExecutionPolicy Bypass -File tools\clock.ps1 "uname -a"
+```
+
+The shell has no password: anyone with the cable is root.
+
 Use `boot`, never `flash`. Hold the power button for about 10 seconds to return
 to Android.
 
@@ -63,7 +72,7 @@ to Android.
 kernel/   source version, configuration, device trees, early screen console
 boot/     the code between the bootloader and Linux
 rootfs/   the first program Linux starts
-tools/    boot image builder and QEMU test
+tools/    boot image builder, QEMU test, commands over USB
 ```
 
 GPL-2.0. The kernel is mainline Linux plus the MT8167 work of
