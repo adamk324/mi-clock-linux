@@ -4,7 +4,7 @@ Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
 MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 
 **Status (2026-12-24): all four images below work on a real clock.** Alpine Linux
-runs on all four CPU cores, shows its log on the clock's screen, gives a root shell
+runs on all four CPU cores with 983 MiB of RAM, shows its log on the clock's screen, gives a root shell
 over the USB cable, and reads the touch panel. Two rounds of taps on the corners
 and the middle of the screen landed where they should.
 
