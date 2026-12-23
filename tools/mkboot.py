@@ -107,7 +107,7 @@ def main():
 
     blob, layout = build_blob(
         read(ROOT, "out", "shim.bin"), read(a.kernel_dir, "Image"),
-        read(a.kernel_dir, "rootfs.cpio"), fdt.parse(read(a.kernel_dir, a.dtb)),
+        read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio"), fdt.parse(read(a.kernel_dir, a.dtb)),
         f"{CMDLINE} {a.append}".strip())
     img = boot_image(gzip.compress(blob, 9, mtime=0), read(a.stock))
     with open(a.out, "wb") as f:

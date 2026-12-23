@@ -60,8 +60,19 @@ check "every core computes correctly" cores_work
 echo "$failed checks failed"
 
 usb="no USB port in this image"
-if [ -e /sys/firmware/devicetree/base/soc/usb@11100000 ]; then
+# load-usb-drivers on the command line tries the drivers without the hardware (QEMU)
+if [ -e /sys/firmware/devicetree/base/soc/usb@11100000 ] || grep -qw load-usb-drivers /proc/cmdline; then
 	usb="USB: no controller"
+	# One driver at a time, with time to read: the last line shown before the
+	# screen fails names the driver that did it.
+	echo 7 > /proc/sys/kernel/printk
+	n=0
+	for m in clk-mt8167-apmixedsys clk-mt8167 phy-mtk-tphy musb_hdrc mediatek; do
+		n=$((n + 1)); echo "USB step $n of 6: $m"; sleep 3
+		modprobe "$m" || echo "could not load $m"
+		sleep 2
+	done
+	echo "USB step 6 of 6: serial port"; sleep 3
 	mount -t configfs configfs /sys/kernel/config
 	udc=$(ls /sys/class/udc | head -n 1)
 	if [ -n "$udc" ]; then

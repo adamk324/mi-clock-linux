@@ -28,6 +28,14 @@ config CLOCKFB_EARLYCON
 K
 cp "$here"/dts/*.dts arch/arm64/boot/dts/mediatek/
 
+# Our device trees name only a few users of the main clocks. Without this, Linux
+# would power off a PLL that the screen or the bus still needs as soon as the
+# last user it knows of (a USB driver, say) lets go. PLL_AO means always on.
+pll=drivers/clk/mediatek/clk-mt8167-apmixedsys.c
+sed -i '/CLK_APMIXED_\(MAIN\|UNIV\)PLL,/{n; s/HAVE_RST_BAR,/HAVE_RST_BAR | PLL_AO,/}
+        /CLK_APMIXED_MMPLL,/s/0, 0,$/0, PLL_AO,/' $pll
+[ "$(grep -c 'PLL_AO' $pll)" = 4 ] || { echo "PLL edit failed"; exit 1; }
+
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig
 # Kconfig drops options silently when something they need is off.
 bad=0
@@ -41,8 +49,13 @@ fi
 
 dtbs=$(cd "$here/dts" && ls ./*.dts | sed 's|^\./|mediatek/|; s|dts$|dtb|')
 # shellcheck disable=SC2086
-make O="$work/obj" -j"$(nproc)" Image $dtbs
+make O="$work/obj" -j"$(nproc)" Image modules $dtbs
 cp "$work/obj/arch/arm64/boot/Image" "$work/obj/System.map" "$dest/"
 cp "$work/obj/.config" "$dest/config"
+rm -rf "$work/mods"
+make -s O="$work/obj" INSTALL_MOD_PATH="$work/mods" INSTALL_MOD_STRIP=1 modules_install
+find "$work/mods" -type l -delete
+tar -C "$work/mods" -czf "$work/modules.tar.gz" lib
+python3 "$here/../tools/cpio.py" "$work/modules.tar.gz" "$dest/modules.cpio"
 for d in $dtbs; do cp "$work/obj/arch/arm64/boot/dts/$d" "$dest/"; done
 ls -l "$dest"
