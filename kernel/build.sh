@@ -24,8 +24,7 @@ cat >> drivers/tty/serial/Kconfig <<'K'
 
 config CLOCKFB_EARLYCON
 	bool "Early console on the Mi Smart Clock's framebuffer"
-	depends on ARM64 && VT && SERIAL_CORE=y && FONT_8x16
-	select SERIAL_EARLYCON
+	depends on ARM64 && VT && SERIAL_EARLYCON && FONT_8x16
 K
 cp "$here"/dts/*.dts arch/arm64/boot/dts/mediatek/
 
