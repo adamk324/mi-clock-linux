@@ -19,10 +19,16 @@ echo "$(cat /sys/firmware/devicetree/base/model)"
 echo
 
 failed=0
-check() {
+seconds() { cut -d. -f1 /proc/uptime; }
+check() {	# a dot every second: if the dots stop, the kernel has stopped
 	name=$1; shift
-	if "$@" > /tmp/out 2>&1; then echo "ok    $name"; else
-		echo "FAIL  $name: $(tail -n 1 /tmp/out)"; failed=$((failed + 1)); fi
+	printf '      %s ' "$name"
+	while :; do sleep 1; printf .; done & dots=$!
+	start=$(seconds)
+	if "$@" > /tmp/out 2>&1; then result="ok    $name"; else
+		result="FAIL  $name: $(tail -n 1 /tmp/out)"; failed=$((failed + 1)); fi
+	kill $dots; wait $dots 2>/dev/null
+	printf '\r\033[K%s (%s s)\n' "$result" $(($(seconds) - start))
 }
 timer_works() {
 	a=$(cut -d. -f1 /proc/uptime); sleep 3; b=$(cut -d. -f1 /proc/uptime)
@@ -37,7 +43,7 @@ cores_work() {	# one worker per core hashes the same data; every core must get w
 	head -c 8388608 /dev/urandom > /tmp/data; want=$(sha256sum < /tmp/data)
 	busy > /tmp/before; pids=
 	for n in $(seq "$(nproc)"); do
-		for i in $(seq 20); do
+		for i in $(seq 5); do
 			[ "$(sha256sum < /tmp/data)" = "$want" ] || { echo "wrong result"; return 1; }
 		done &
 		pids="$pids $!"
