@@ -36,6 +36,19 @@ sed -i '/CLK_APMIXED_\(MAIN\|UNIV\)PLL,/{n; s/HAVE_RST_BAR,/HAVE_RST_BAR | PLL_A
         /CLK_APMIXED_MMPLL,/s/0, 0,$/0, PLL_AO,/' $pll
 [ "$(grep -c 'PLL_AO' $pll)" = 4 ] || { echo "PLL edit failed"; exit 1; }
 
+# The clock's firmware and Android count the time chip's years from 1968, this
+# driver from 1900. Use 1968 for reading and writing, so that both agree.
+rtc=drivers/rtc/rtc-mt6397.c
+sed -i 's/tm->tm_year = data\[RTC_OFFSET_YEAR\];/tm->tm_year = data[RTC_OFFSET_YEAR] + 68;/
+        s/data\[RTC_OFFSET_YEAR\] = tm->tm_year;/data[RTC_OFFSET_YEAR] = tm->tm_year - 68;/
+        s/tm->tm_year = data\[RTC_OFFSET_YEAR\] & RTC_AL_YEA_MASK;/tm->tm_year = (data[RTC_OFFSET_YEAR] \& RTC_AL_YEA_MASK) + 68;/
+        s/(tm->tm_year & RTC_AL_YEA_MASK)/((tm->tm_year - 68) \& RTC_AL_YEA_MASK)/
+        s/range_min = RTC_TIMESTAMP_BEGIN_1900;/range_min = mktime64(1968, 1, 1, 0, 0, 0);/
+        s/range_max = mktime64(2027, 12, 31, 23, 59, 59);/range_max = mktime64(2095, 12, 31, 23, 59, 59);/
+        /start_secs = mktime64(1968, 1, 2, 0, 0, 0);/d; /set_start_time = true;/d' $rtc
+[ "$(grep -c ') + 68;\|\] + 68;\|tm_year - 68\|mktime64(1968, 1, 1\|mktime64(2095' $rtc)" = 6 ] &&
+  ! grep -q 'start_time' $rtc || { echo "RTC edit failed"; exit 1; }
+
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig
 # Kconfig drops options silently when something they need is off.
 bad=0
