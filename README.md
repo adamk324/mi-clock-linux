@@ -1,0 +1,68 @@
+# Linux on the Xiaomi Mi Smart Clock
+
+Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
+MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
+
+**Status (2026-12-23): new project, not yet booted on a clock.**
+
+## Approach
+
+It starts from what an earlier project,
+[x04g-ios12](https://github.com/adamk324/x04g-ios12), measured on a real clock
+while booting another kernel there:
+
+- LK, the bootloader, unpacks and starts a 64-bit image with `fastboot boot`.
+- The framebuffer is at `0x7f2c0000`, 480x800, and needs opaque pixels.
+- One CPU core, its timer and the interrupt controller work.
+- LK's watchdog must be stopped, and LK's own text erased.
+
+So the first image describes only that hardware to Linux. More is added one step
+at a time, and the log is on the clock's screen from the first moment:
+
+| Image | Adds | Command line |
+|---|---|---|
+| 1 | nothing: the hardware above | `clock-min.dtb`, `nr_cpus=1` |
+| 2 | the other three CPU cores | `clock-min.dtb` |
+| 3 | a shell on the USB port | `clock-usb.dtb` |
+
+The kernel has **no storage driver**, so it cannot change the clock's Android.
+Touch, sound, Wi-Fi, Bluetooth, storage and graphics acceleration come later.
+
+## Build
+
+GitHub Actions builds the kernel, the device trees and the Alpine root file
+system, and publishes them as a release. Download its files to `out/kernel`, then
+(Python 3 and LLVM needed):
+
+```
+boot/build.sh
+python tools/mkboot.py --stock boot.bin --append nr_cpus=1 --out out/clock-1.img
+python tools/mkboot.py --stock boot.bin --out out/clock-2.img
+python tools/mkboot.py --stock boot.bin --dtb clock-usb.dtb --out out/clock-3.img
+```
+
+`boot.bin` is your own clock's boot partition; the image header is copied from
+it. `python tools/qemu_test.py --out out/qemu.png` tries the kernel in QEMU first.
+
+## Run
+
+Only on an unlocked X04G, with a full backup of its eMMC:
+
+```
+fastboot boot out/clock-1.img
+```
+
+Use `boot`, never `flash`. Hold the power button for about 10 seconds to return
+to Android.
+
+## Layout
+
+```
+kernel/   source version, configuration, device trees, early screen console
+boot/     the code between the bootloader and Linux
+rootfs/   the first program Linux starts
+tools/    boot image builder and QEMU test
+```
+
+GPL-2.0. The kernel is mainline Linux plus the MT8167 work of
+[Luca Leonardo Scorcia](https://github.com/lscorcia/linux).

@@ -1,0 +1,39 @@
+name: build
+on:
+  push:
+    branches: [main]
+    paths: ['kernel/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev
+      - name: Build
+        run: kernel/build.sh
+      - name: Fetch Alpine Linux and check its checksum
+        run: |
+          . kernel/source.env
+          base=https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/releases/aarch64
+          file=$(curl -fsSL "$base/latest-releases.yaml" | grep -o 'alpine-minirootfs-[0-9.]*-aarch64.tar.gz' | head -n 1)
+          curl -fsSLO "$base/$file" && curl -fsSL "$base/$file.sha256" | sha256sum -c
+          python3 tools/cpio.py "$file" out/kernel/rootfs.cpio
+          echo "$file" > out/kernel/rootfs.txt
+          cd out/kernel && sha256sum -- * > SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=build-${{ github.run_number }}
+          gh release create "$tag" out/kernel/* --target "$GITHUB_SHA" --title "$tag" --prerelease \
+            --notes "Kernel, device trees and Alpine root filesystem ($(cat out/kernel/rootfs.txt)). Sources: kernel/source.env in this repo and https://git.alpinelinux.org/aports."

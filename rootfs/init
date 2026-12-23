@@ -1,0 +1,80 @@
+#!/bin/sh
+# First program on the clock: check that Linux works, open a shell on USB if
+# there is a USB port, then keep a status line on the screen.
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin HOME=/root TERM=linux
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /run /tmp
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+echo 4 > /proc/sys/kernel/printk	# from here on only errors go to the screen
+hostname clock
+
+. /etc/os-release
+echo
+echo "=== Linux is running on the clock ==="
+echo "$PRETTY_NAME, kernel $(uname -r) $(uname -m)"
+echo "$(cat /sys/firmware/devicetree/base/model)"
+echo
+
+failed=0
+check() {
+	name=$1; shift
+	if "$@" > /tmp/out 2>&1; then echo "ok    $name"; else
+		echo "FAIL  $name: $(tail -n 1 /tmp/out)"; failed=$((failed + 1)); fi
+}
+timer_works() {
+	a=$(cut -d. -f1 /proc/uptime); sleep 3; b=$(cut -d. -f1 /proc/uptime)
+	echo "$((b - a)) seconds instead of 3"
+	[ $((b - a)) -ge 2 ] && [ $((b - a)) -le 5 ]
+}
+files_work() {
+	head -c 33554432 /dev/urandom > /tmp/a && cp /tmp/a /tmp/b && cmp /tmp/a /tmp/b && rm /tmp/a /tmp/b
+}
+cores_work() {	# every core that is on hashes the same data
+	head -c 8388608 /dev/urandom > /tmp/data; want=$(sha256sum < /tmp/data)
+	for n in $(seq 0 $(($(nproc) - 1))); do
+		for i in 1 2 3 4; do
+			[ "$(taskset -c "$n" sha256sum < /tmp/data)" = "$want" ] || { echo "core $n"; return 1; }
+		done &
+		eval "p$n=$!"
+	done
+	for n in $(seq 0 $(($(nproc) - 1))); do eval "wait \$p$n" || return 1; done
+	rm /tmp/data
+}
+echo "$(nproc) of $(ls -d /sys/devices/system/cpu/cpu[0-9]* | wc -l) CPU cores on, $(free -m | awk '/^Mem/ {print $2}') MiB of RAM"
+check "timer" timer_works
+check "32 MiB of files in RAM" files_work
+check "every core computes correctly" cores_work
+echo "$failed checks failed"
+
+usb="no USB port in this image"
+if [ -e /sys/firmware/devicetree/base/soc/usb@11100000 ]; then
+	usb="USB: no controller"
+	mount -t configfs configfs /sys/kernel/config
+	udc=$(ls /sys/class/udc | head -n 1)
+	if [ -n "$udc" ]; then
+		g=/sys/kernel/config/usb_gadget/clock
+		mkdir -p $g/strings/0x409 $g/configs/c.1/strings/0x409 $g/functions/acm.0
+		echo 0x1d6b > $g/idVendor; echo 0x0104 > $g/idProduct
+		echo clock > $g/strings/0x409/serialnumber
+		echo "Linux" > $g/strings/0x409/manufacturer
+		echo "Mi Smart Clock" > $g/strings/0x409/product
+		echo serial > $g/configs/c.1/strings/0x409/configuration
+		ln -s $g/functions/acm.0 $g/configs/c.1/
+		if echo "$udc" > $g/UDC; then
+			usb="USB serial port"
+			(while :; do setsid getty -n -l /bin/sh -L 115200 ttyGS0 linux; sleep 1; done) 2>/dev/null &
+		fi
+	fi
+fi
+
+echo
+while :; do
+	state=
+	[ -z "$udc" ] || state=", $(cat "/sys/class/udc/$udc/state")"
+	printf '\r\033[Kup %ss, load %s, %s%s ' "$(cut -d. -f1 /proc/uptime)" \
+		"$(cut -d' ' -f1 /proc/loadavg)" "$usb" "$state"
+	sleep 1
+done
