@@ -29,7 +29,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 BLOB, KERNEL = 0x40080000, 0x40200000
 LIMIT = 0x43000000              # far below the firmware's memory at 0x54400000
 CMDLINE = ("earlycon=clockfb keep_bootcon console=tty0 fbcon=rotate:3 "
-           "consoleblank=0 loglevel=7 panic=0 clk_ignore_unused")
+           "consoleblank=0 loglevel=7 panic=0 clk_ignore_unused "
+           "regulator_ignore_unused")
 
 
 def read(*path):

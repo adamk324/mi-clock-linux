@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * clock-usb.dts plus the touch panel, and what it needs: the pin controller for
+ * its interrupt, an I2C bus, and the power chip (MT6392) for its supply.
+ * Addresses, pins and supplies are the ones of mt8167-xiaomi-x04g.dts.
+ */
+#include "clock-usb.dts"
+#include <dt-bindings/gpio/gpio.h>
+#include "mt8167-pinfunc.h"
+
+/ {
+	model = "Xiaomi Mi Smart Clock (touch)";
+
+	soc {
+		pio: pinctrl@10005000 {
+			compatible = "mediatek,mt8167-pinctrl-paris";
+			reg = <0 0x10005000 0 0x1000>, <0 0x1000b000 0 0x1000>;
+			reg-names = "base", "eint";
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pio 0 0 125>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts = <GIC_SPI 134 IRQ_TYPE_LEVEL_HIGH>;
+
+			i2c2_pins: i2c2-pins {
+				pins {
+					pinmux = <MT8167_PIN_60_SDA2__FUNC_SDA2_0>,
+						 <MT8167_PIN_61_SCL2__FUNC_SCL2_0>;
+					bias-disable;
+				};
+			};
+
+			touch_pins: touch-pins {
+				irq-pins {
+					pinmux = <MT8167_PIN_18_EINT18__FUNC_GPIO18>;
+					input-enable;
+				};
+				reset-pins {
+					pinmux = <MT8167_PIN_19_EINT19__FUNC_GPIO19>;
+					slew-rate = <1>;
+				};
+			};
+		};
+
+		pwrap@1000f000 {
+			compatible = "mediatek,mt8516-pwrap";
+			reg = <0 0x1000f000 0 0x1000>;
+			reg-names = "pwrap";
+			interrupts = <GIC_SPI 204 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&topckgen CLK_TOP_PMICWRAP_26M>,
+				 <&topckgen CLK_TOP_PMICWRAP_AP>;
+			clock-names = "spi", "wrap";
+
+			pmic {
+				compatible = "mediatek,mt6392";
+				interrupt-parent = <&pio>;
+				interrupts = <28 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-controller;
+				#interrupt-cells = <2>;
+
+				/* Only the touch panel's supply; Linux leaves the others alone. */
+				regulators {
+					compatible = "mediatek,mt6392-regulator";
+
+					touch_power: vgp1 {
+						regulator-always-on;
+						regulator-boot-on;
+					};
+				};
+			};
+		};
+
+		i2c@1100b000 {
+			compatible = "mediatek,mt8516-i2c", "mediatek,mt2712-i2c";
+			reg = <0 0x1100b000 0 0x90>, <0 0x11000280 0 0x80>;
+			interrupts = <GIC_SPI 82 IRQ_TYPE_LEVEL_LOW>;
+			clock-div = <2>;
+			clocks = <&topckgen CLK_TOP_I2C2>, <&topckgen CLK_TOP_APDMA>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c2_pins>;
+
+			touchscreen@2e {
+				compatible = "focaltech,ft6236";
+				reg = <0x2e>;
+				interrupt-parent = <&pio>;
+				interrupts = <18 IRQ_TYPE_EDGE_FALLING>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&touch_pins>;
+				vcc-supply = <&touch_power>;
+				iovcc-supply = <&touch_power>;
+				touchscreen-size-x = <480>;
+				touchscreen-size-y = <800>;
+				touchscreen-inverted-y;
+				touchscreen-swapped-x-y;
+			};
+		};
+	};
+};

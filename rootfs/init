@@ -91,6 +91,17 @@ if [ -e /sys/firmware/devicetree/base/soc/usb@11100000 ] || grep -qw load-usb-dr
 	fi
 fi
 
+# After USB, so that errors can be read from the PC.
+if [ -e /sys/firmware/devicetree/base/soc/i2c@1100b000 ] || grep -qw load-touch-drivers /proc/cmdline; then
+	n=0
+	for m in pinctrl-mt8516-paris mtk-pmic-wrap mt6397 mt6392-regulator i2c-mt65xx edt-ft5x06; do
+		n=$((n + 1)); echo "Touch step $n of 6: $m"; sleep 2
+		modprobe "$m" || echo "could not load $m"
+	done
+	sleep 2
+	grep -l . /sys/class/input/input*/name 2>/dev/null | while read -r f; do echo "input device: $(cat "$f")"; done
+fi
+
 echo
 while :; do
 	state=
