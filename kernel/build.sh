@@ -62,7 +62,11 @@ fi
 
 dtbs=$(cd "$here/dts" && ls ./*.dts | sed 's|^\./|mediatek/|; s|dts$|dtb|')
 # shellcheck disable=SC2086
-make O="$work/obj" -j"$(nproc)" Image modules $dtbs
+make O="$work/obj" -j"$(nproc)" Image modules $dtbs || {
+  echo "== all errors in the Wi-Fi driver =="
+  make -k O="$work/obj" -j"$(nproc)" drivers/misc/mediatek/ 2>&1 | grep -E 'error|undefined' | sort -u
+  exit 1
+}
 cp "$work/obj/arch/arm64/boot/Image" "$work/obj/System.map" "$dest/"
 cp "$work/obj/.config" "$dest/config"
 rm -rf "$work/mods"

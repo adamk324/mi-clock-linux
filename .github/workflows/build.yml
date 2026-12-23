@@ -2,7 +2,7 @@ name: build
 on:
   push:
     branches: [main]
-    paths: ['kernel/**', 'ui/**', '.github/workflows/build.yml']
+    paths: ['kernel/**', 'ui/**', 'wifi/**', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -31,13 +31,21 @@ jobs:
         run: kernel/build.sh
       - name: Build the touch interface
         run: ui/build.sh
+      - name: Build the Wi-Fi helper
+        run: wifi/build.sh
       - name: Fetch Alpine Linux and check its checksum
         run: |
           . kernel/source.env
           base=https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/releases/aarch64
           file=$(curl -fsSL "$base/latest-releases.yaml" | grep -o 'alpine-minirootfs-[0-9.]*-aarch64.tar.gz' | head -n 1)
           curl -fsSLO "$base/$file" && curl -fsSL "$base/$file.sha256" | sha256sum -c
-          python3 tools/cpio.py "$file" out/kernel/rootfs.cpio
+          mkdir rootfs-arm64 && sudo tar -xzf "$file" -C rootfs-arm64
+          # Wi-Fi tools, installed from outside: nothing of the arm64 system runs here.
+          sudo docker run --rm -v "$PWD/rootfs-arm64:/r" "alpine:${ALPINE_BRANCH#v}" \
+            apk add --root /r --arch aarch64 --no-scripts --no-cache \
+            --keys-dir /usr/share/apk/keys/aarch64 --repositories-file /etc/apk/repositories iw wpa_supplicant
+          sudo tar -czf rootfs.tar.gz -C rootfs-arm64 .
+          python3 tools/cpio.py rootfs.tar.gz out/kernel/rootfs.cpio
           echo "$file" > out/kernel/rootfs.txt
           cd out/kernel && sha256sum -- * > SHA256SUMS
       - name: Publish

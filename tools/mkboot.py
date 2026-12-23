@@ -42,7 +42,17 @@ def align(n, a):
     return (n + a - 1) & ~(a - 1)
 
 
-def overlay(ui=None, timezone="UTC0"):
+# Names under /lib/firmware that the Wi-Fi driver asks for, and the files they are.
+FIRMWARE = {
+    "ROMv2_lm_patch_1_0_hdr.bin": "ROMv2_lm_patch_1_0_hdr.bin",
+    "ROMv2_lm_patch_1_1_hdr.bin": "ROMv2_lm_patch_1_1_hdr.bin",
+    "WMT_SOC.cfg": "WMT_SOC.cfg",
+    "WIFI_RAM_CODE": "WIFI_RAM_CODE_8167",
+    "data/nvram/APCFG/APRDEB/WIFI": "WIFI_NVRAM",
+}
+
+
+def overlay(ui=None, wifi=None, firmware=None, timezone="UTC0"):
     """Our own files, unpacked over Alpine's."""
     c = Cpio()
     c.add("dev", stat.S_IFDIR | 0o755)
@@ -51,6 +61,17 @@ def overlay(ui=None, timezone="UTC0"):
     c.add("timezone", stat.S_IFREG | 0o644, timezone.encode() + b"\n")
     if ui:
         c.add("clock-ui", stat.S_IFREG | 0o755, ui)
+    if wifi:
+        c.add("clock-wifi", stat.S_IFREG | 0o755, wifi)
+    if firmware:
+        made = set()
+        for name, file in FIRMWARE.items():
+            path = "lib/firmware/" + name
+            for i, ch in enumerate(path):
+                if ch == "/" and path[:i] not in made | {"lib"}:
+                    made.add(path[:i])
+                    c.add(path[:i], stat.S_IFDIR | 0o755)
+            c.add(path, stat.S_IFREG | 0o600, read(firmware, file))
     return c.finish()
 
 
@@ -106,6 +127,7 @@ def main():
     ap.add_argument("--kernel-dir", default=os.path.join(ROOT, "out", "kernel"))
     ap.add_argument("--dtb", default="clock-min.dtb")
     ap.add_argument("--append", default="", help="more kernel command line")
+    ap.add_argument("--firmware", help="folder with your clock's own Wi-Fi firmware files")
     ap.add_argument("--timezone", default="UTC0",
                     help="POSIX time zone, for example CET-1CEST,M3.5.0,M10.5.0/3")
     ap.add_argument("--out", required=True)
@@ -115,7 +137,8 @@ def main():
         read(ROOT, "out", "shim.bin"), read(a.kernel_dir, "Image"),
         read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio"), fdt.parse(read(a.kernel_dir, a.dtb)),
         f"{CMDLINE} {a.append}".strip(),
-        ui=read(a.kernel_dir, "clock-ui"), timezone=a.timezone)
+        ui=read(a.kernel_dir, "clock-ui"),
+        wifi=read(a.kernel_dir, "clock-wifi"), firmware=a.firmware, timezone=a.timezone)
     img = boot_image(gzip.compress(blob, 9, mtime=0), read(a.stock))
     with open(a.out, "wb") as f:
         f.write(img)
