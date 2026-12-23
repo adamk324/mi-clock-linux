@@ -12,6 +12,7 @@
  * normal framebuffer console owns the screen.
  */
 #include <linux/console.h>
+#include <linux/tty_port.h>
 #include <linux/console_struct.h>
 #include <linux/font.h>
 #include <linux/init.h>
