@@ -44,4 +44,16 @@ cc -O2 -Wall -I. ../../gpu/first.c -lvulkan -o first
 strip -o libvulkan_powervr_mesa.so build/src/imagination/vulkan/libvulkan_powervr_mesa.so
 printf '{"file_format_version":"1.0.0","ICD":{"library_path":"/root/gpu/libvulkan_powervr_mesa.so","api_version":"1.2.0"}}\n' > icd.json
 ldd libvulkan_powervr_mesa.so || true
+cc -shared -fPIC -O2 -s -Wall ../../gpu/gbm-display.c -o gbm-display.so
 tar -czf gpu-test.tar.gz first libvulkan_powervr_mesa.so icd.json; ls -l gpu-test.tar.gz
+
+# What /clock-desktop installs for "LXQt (GPU)"
+rm -rf clock-gpu && mkdir clock-gpu
+cp libvulkan_powervr_mesa.so gbm-display.so clock-gpu/
+sed 's|/root/gpu|/usr/lib/clock-gpu|' icd.json > clock-gpu/icd.json
+cat > clock-gpu/README <<T
+libvulkan_powervr_mesa.so: Mesa $MESA (MIT licence, https://gitlab.freedesktop.org/mesa/mesa)
+with the patches of https://github.com/leow149/trimui-a133-mainline-port, $PORT.
+gbm-display.so: gpu/gbm-display.c of https://github.com/adamk324/mi-clock-linux (MIT licence).
+T
+tar -czf clock-gpu.tar.gz clock-gpu; ls -l clock-gpu.tar.gz; sha256sum clock-gpu.tar.gz

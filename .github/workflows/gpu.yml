@@ -4,7 +4,7 @@ on:
     paths: ['gpu/**', '.github/workflows/gpu.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   mesa:
     runs-on: ubuntu-24.04-arm
@@ -15,4 +15,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: gpu-test
-          path: out/gpu/gpu-test.tar.gz
+          path: |
+            out/gpu/gpu-test.tar.gz
+            out/gpu/clock-gpu.tar.gz
+      # rootfs/clock-desktop names one of these, with its checksum
+      - run: gh release create "gpu-${{ github.run_number }}" out/gpu/clock-gpu.tar.gz --target "$GITHUB_SHA" --prerelease --title "gpu-${{ github.run_number }}" --notes "Mesa's PowerVR driver for the clock's GPU. Sources in clock-gpu/README inside, and gpu/ in this repo."
+        env:
+          GH_TOKEN: ${{ github.token }}
