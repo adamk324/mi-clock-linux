@@ -10,21 +10,24 @@ $sum = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().Compute
 $ms = New-Object IO.MemoryStream
 $gz = New-Object IO.Compression.GZipStream $ms, ([IO.Compression.CompressionLevel]::Optimal)
 $gz.Write($bytes, 0, $bytes.Length); $gz.Close()
-$text = [Convert]::ToBase64String($ms.ToArray(), 'InsertLineBreaks').Replace("`r`n", "`n") + "`n"
+$data = $ms.ToArray()
+$limit = 10 + [int]($data.Length / 500KB)	# seconds; ends a transfer that got stuck
 $port = New-Object IO.Ports.SerialPort $com, 115200
-$port.DtrEnable = $true; $port.RtsEnable = $true; $port.WriteTimeout = 20000
+$port.DtrEnable = $true; $port.RtsEnable = $true; $port.WriteTimeout = 1000 * $limit
 try {
     $port.Open()
-    # Read by a program, not by the shell: its line editor is slow and echoes.
-    $port.Write([string][char]3 + "`r"); Start-Sleep -Milliseconds 200
-    $port.Write("`rstty -echo; head -c $($text.Length) > /tmp/push.b64; stty echo`r"); Start-Sleep -Milliseconds 700
-    for ($i = 0; $i -lt $text.Length; $i += 2048) {
-        $port.Write($text.Substring($i, [Math]::Min(2048, $text.Length - $i))); $null = $port.ReadExisting()
-    }
-    Start-Sleep -Milliseconds 500; $null = $port.ReadExisting()
+    $port.Write([string][char]3 + "`r"); Start-Sleep -Milliseconds 200; $null = $port.ReadExisting()
+    # Raw mode: in its line mode the terminal gets stuck on a lot of data. The word
+    # is split in the command, so its echo does not match.
+    $port.Write("stty raw -echo; echo RE''ADY; timeout $limit head -c $($data.Length) > /tmp/push.gz; stty sane`r")
+    $text = ''; $end = (Get-Date).AddSeconds(5)
+    while ($text -notmatch 'READY' -and (Get-Date) -lt $end) { $text += $port.ReadExisting(); Start-Sleep -Milliseconds 10 }
+    if ($text -notmatch 'READY') { Write-Error 'The clock does not answer.'; exit 1 }
+    for ($i = 0; $i -lt $data.Length; $i += 16384) { $port.Write($data, $i, [Math]::Min(16384, $data.Length - $i)) }
+    Start-Sleep -Milliseconds 300; $null = $port.ReadExisting()
 } finally { $port.Close() }
 # Write a new file and move it over the old one, which may be running.
-$q = "base64 -d /tmp/push.b64 | gunzip -c > '$To.new' && chmod $Mode '$To.new' && mv '$To.new' '$To'; rm /tmp/push.b64; sha256sum < '$To'"
-$got = & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\clock.ps1" $q
+$q = "gunzip -c /tmp/push.gz > '$To.new' && chmod $Mode '$To.new' && mv '$To.new' '$To'; rm -f /tmp/push.gz; sha256sum < '$To'"
+$got = & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\clock.ps1" $q -Seconds $limit
 if ("$got" -notmatch $sum) { Write-Error "The copy differs: $got"; exit 1 }
 "$To`: $($bytes.Length) bytes, checksum matches"

@@ -51,6 +51,30 @@ sed -i 's/tm->tm_year = data\[RTC_OFFSET_YEAR\];/tm->tm_year = data[RTC_OFFSET_Y
 [ "$(grep -c ') + 68;\|\] + 68;\|tm_year - 68\|mktime64(1968, 1, 1\|mktime64(2095' $rtc)" = 6 ] &&
   ! grep -q 'start_time' $rtc || { echo "RTC edit failed"; exit 1; }
 
+# When the PC asks for data and none is ready, the USB controller notes an
+# "underrun". Clearing that note must not take back a packet that has been loaded
+# since: that lost 512 bytes now and then when the PC paused while reading.
+python3 - drivers/usb/musb/musb_gadget.c <<'P'
+import sys
+s = open(sys.argv[1]).read()
+old = """	if (csr & MUSB_TXCSR_P_UNDERRUN) {
+		/* We NAKed, no big deal... little reason to care. */
+"""
+assert s.count(old) == 1
+s = s.replace(old, """	if ((csr & MUSB_TXCSR_P_UNDERRUN) && (csr & MUSB_TXCSR_TXPKTRDY)) {
+		tx_kept++;	/* a packet waits; the note can wait too */
+	} else if (csr & MUSB_TXCSR_P_UNDERRUN) {
+		/* We NAKed, no big deal... little reason to care. */
+""")
+at = s.index("/*\n * FIFO state update (e.g. data ready).")
+s = s[:at] + """static unsigned int tx_kept;
+module_param(tx_kept, uint, 0444);
+MODULE_PARM_DESC(tx_kept, "packets that clearing an underrun would have lost");
+
+""" + s[at:]
+open(sys.argv[1], "w").write(s)
+P
+
 python3 "$here/port-wifi.py" .
 
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig
