@@ -43,7 +43,9 @@ code on both screens. Music opens a page with the song, artist, app and phone, a
 to pause and skip. The chip announces Secure Connections, but no data gets through with it,
 so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
 
-**Desktop:** **Desktop** in the menu opens LXQt, or installs it first (670 MB). JWM, IceWM and
+**Desktop:** **Desktop** in the menu opens LXQt, or installs it first (670 MB). "LXQt
+(GPU)" is the same with the windows put together by the GPU ([gpu/](gpu/README.md)); a picture
+in `/root/background.jpg` becomes its background. JWM, IceWM and
 Xfce are offered as well, and a file in `/etc/clock/desktops` adds others (see
 `rootfs/clock-desktop`). The screen works as a touchpad: slide, tap to click, hold and slide
 to drag, hold and let go for a right click, two fingers to scroll. A tap with two fingers

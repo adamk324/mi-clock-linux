@@ -10,14 +10,26 @@
 # More desktops: a file /etc/clock/desktops/<id> with three lines,
 #   name=...   packages="..."   command="..."
 run=/run/desktop; own=/etc/clock/desktops
-common="xorg-server xf86-video-fbdev xf86-input-evdev xinit xset font-dejavu"
+xorg="xorg-server xf86-video-fbdev xf86-input-evdev xinit xset font-dejavu"
+
+# "LXQt (GPU)": Mesa's driver for the clock's GPU (gpu/ in the repository), and the GPU's
+# firmware from its maker, both of a fixed version.
+gpu=/usr/lib/clock-gpu
+gpu_url=https://github.com/adamk324/mi-clock-linux/releases/download/gpu-5/clock-gpu.tar.gz
+gpu_sum=532dfb321ecc8ac43efa9ab8f1cd3a1ec11338a71cff4beb91b91884234f7b6a
+fw=/lib/firmware/powervr/rogue_22.67.54.30_v1.fw
+fw_url=https://gitlab.freedesktop.org/imagination/linux-firmware/-/raw/8a58f81883f7be458daa34e418cc4079f995b279/powervr/rogue_22.67.54.30_v1.fw
+fw_sum=cfe6f58db2ad604b1729349629510c5a3434b266c99ea886d2959887bff4fed8
+
 fail() { echo "$1"; exit 1; }
 
-about() {	# sets name, packages, command, test (a program that is there once it is installed)
-	name=; packages=; command=
+about() {	# sets name, packages, command; common: what stays when the desktop is removed
+	name=; packages=; command=; common=$xorg
 	case $1 in
 	lxqt)	name=LXQt; command=startlxqt
 		packages="lxqt-desktop openbox breeze-icons" ;;
+	lxqt-gpu) name="LXQt (GPU)"; command=labwc; common="lxqt-desktop breeze-icons font-dejavu"
+		packages="labwc wlr-randr seatd swaybg" ;;
 	jwm)	name="JWM (tiny)"; command=jwm; packages="jwm xterm pcmanfm mousepad adwaita-icon-theme" ;;
 	icewm)	name="IceWM (light)"; command=icewm-session; packages="icewm xterm pcmanfm mousepad adwaita-icon-theme" ;;
 	xfce)	name="Xfce (large)"; command=startxfce4; packages="xfce4 xfce4-terminal mousepad adwaita-icon-theme" ;;
@@ -26,7 +38,31 @@ about() {	# sets name, packages, command, test (a program that is there once it 
 	esac
 	[ -n "$name" ] && [ -n "$command" ]
 }
-ready() { command -v "${command%% *}" > /dev/null && command -v Xorg > /dev/null; }
+ready() {
+	command -v "${command%% *}" > /dev/null || return 1
+	[ "$command" = labwc ] || { command -v Xorg > /dev/null; return; }
+	command -v lxqt-panel > /dev/null && [ -s $gpu/ready ] && [ -s $fw ]
+}
+
+fetch() {	# url, checksum, file
+	curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --retry 2 --max-time 300 -o "$3" "$1" ||
+		fail "The download failed"
+	echo "$2  $3" | sha256sum -c -s || fail "The download is damaged"
+}
+
+gpu_parts() {
+	echo "Getting the GPU's driver"
+	rm -rf $gpu.new; mkdir -p $gpu.new/lib "${fw%/*}"
+	fetch $gpu_url $gpu_sum $gpu.new/parts.tar.gz
+	tar -xzf $gpu.new/parts.tar.gz -C $gpu.new --strip-components 1 && rm $gpu.new/parts.tar.gz || fail "Unpacking failed"
+	[ -s $fw ] || { fetch $fw_url $fw_sum $fw.new; mv $fw.new $fw; }
+	# There is no udevd here. This library finds the input devices without it; only labwc
+	# gets it, the system keeps its own.
+	(cd $gpu.new && apk fetch -q libudev-zero && tar -xzf libudev-zero-*.apk usr/lib 2>/dev/null; cp -a usr/lib/libudev.so* lib/) &&
+		[ -e $gpu.new/lib/libudev.so.1 ] || fail "The input library is missing"
+	rm -rf $gpu.new/usr $gpu.new/*.apk; echo "$gpu_url" > $gpu.new/ready
+	rm -rf $gpu; mv $gpu.new $gpu
+}
 
 button() {	# file, name, icon, command: a button for the desktop's panel and menu
 	mkdir -p /usr/share/applications
@@ -156,9 +192,71 @@ xorg() {	# settings for X: this screen is mounted sideways, and there is no udev
 	X
 }
 
+gpu_drivers() {	# sets card and render; the drivers stay loaded, idle they take 2 MB
+	mountpoint -q /dev/shm || { mkdir -p -m 1777 /dev/shm; mount -t tmpfs -o size=128m shm /dev/shm; }
+	modprobe clockdrm; modprobe clk-mt8167-mfgcfg
+	[ -d /sys/module/powervr ] || modprobe powervr exp_hw_support=1 gpuid=22.67.54.30
+	i=0; while :; do
+		card=; render=
+		for c in /sys/class/drm/card[0-9]* /sys/class/drm/renderD*; do
+			case $(readlink -f "$c/device/driver")/${c##*/} in
+			*/clockdrm/card*-*) ;;
+			*/clockdrm/card*) card=/dev/dri/${c##*/} ;;
+			*/powervr/renderD*) render=/dev/dri/${c##*/} ;;
+			esac
+		done
+		[ -z "$card" ] || [ -z "$render" ] || return 0
+		[ $i -lt 30 ] || fail "The GPU did not start"
+		sleep 0.1; i=$((i + 1))
+	done
+}
+
+wayland() {	# LXQt's panel and programs under labwc, which puts the windows together with the GPU
+	conf=$run/labwc; share=$run/share/applications; mkdir -p $conf $share
+	cat > $conf/rc.xml <<-'X'
+		<?xml version="1.0"?>
+		<labwc_config>
+		<theme><font place="ActiveWindow"><name>DejaVu Sans</name><size>11</size></font></theme>
+		<keyboard><default/></keyboard>
+		<mouse><default/></mouse>
+		<libinput><device category="default"><accelProfile>flat</accelProfile><pointerSpeed>0</pointerSpeed></device></libinput>
+		</labwc_config>
+	X
+	# "Leave" goes back to the clock; what cannot work here is hidden.
+	for p in leave logout; do
+		printf '[Desktop Entry]\nType=Application\nName=Back to the clock\nIcon=system-log-out\nExec=/clock-desktop stop\nCategories=System;X-Leave;\n' > $share/lxqt-$p.desktop
+	done
+	echo 'NoDisplay=true' >> $share/lxqt-leave.desktop
+	for p in lockscreen suspend hibernate shutdown reboot config-powermanagement config-brightness config-monitor config-input config-session config-globalkeyshortcuts; do
+		printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\nNoDisplay=true\n' "$p" > $share/lxqt-$p.desktop
+	done
+	# A plain background unless there is a picture: that is one more full-screen thing to
+	# draw, and halves the rate at which windows move.
+	picture=; for f in /root/background.jpg /root/background.png; do [ ! -s $f ] || picture="-m fill -i $f"; done
+	cat > $conf/autostart <<-X
+		wlr-randr --output DSI-1 --transform 90 > $run/turn.log 2>&1
+		swaybg -c "#1c2733" $picture > $run/background.log 2>&1 &
+		lxqt-panel > $run/panel.log 2>&1 &
+	X
+	# OpenGL, not Vulkan: labwc's Vulkan drawing causes GPU faults.
+	cat > $run/session <<-X
+		#!/bin/sh
+		unset WAYLAND_DISPLAY DISPLAY
+		export XDG_RUNTIME_DIR=$run/user XDG_CONFIG_HOME=/root/.config HOME=/root LANG=C.UTF-8 SHELL=/bin/sh
+		export XDG_MENU_PREFIX=lxqt- XDG_CONFIG_DIRS=/etc:/etc/xdg:/usr/share XDG_DATA_DIRS=$run/share:/usr/local/share:/usr/share
+		export XDG_CURRENT_DESKTOP=LXQt:labwc:wlroots XDG_SESSION_TYPE=wayland
+		export QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=lxqt QT_QUICK_BACKEND=software
+		export LIBSEAT_BACKEND=seatd WLR_DRM_DEVICES=$card WLR_RENDER_DRM_DEVICE=$render WLR_RENDERER=gles2
+		export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink XDG_CACHE_HOME=/tmp
+		export VK_DRIVER_FILES=$gpu/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+		exec dbus-run-session -- env LD_LIBRARY_PATH=$gpu/lib LD_PRELOAD=$gpu/gbm-display.so labwc -C $conf
+	X
+	chmod +x $run/session
+}
+
 case $1 in
 list)
-	for d in lxqt $(ls $own 2>/dev/null) jwm icewm xfce; do
+	for d in lxqt lxqt-gpu $(ls $own 2>/dev/null) jwm icewm xfce; do
 		about "$d" || continue
 		if ready; then echo "$d|installed|$name"; else echo "$d|available|$name"; fi
 	done
@@ -168,6 +266,7 @@ install)
 	echo "Reading the package list"; apk update > $run.log 2>&1 || fail "No connection to the package server"
 	# shellcheck disable=SC2086
 	apk add $common $packages 2>&1 | tee -a $run.log | grep --line-buffered '^([0-9]*/' | sed -u 's/(\([0-9]*\)\/\([0-9]*\)).*/Installing, \1 of \2/'
+	[ "$command" != labwc ] || gpu_parts
 	ready || fail "The installation failed: $(tail -n 1 $run.log)"
 	echo "$name is installed"
 	;;
@@ -175,30 +274,41 @@ remove)
 	about "$2" || fail "There is no desktop \"$2\""
 	# shellcheck disable=SC2086
 	apk del $packages > $run.log 2>&1 || fail "$(tail -n 1 $run.log)"
+	[ "$command" != labwc ] || rm -rf $gpu
 	echo "$name is removed"
 	;;
 run)
 	about "$2" || fail "There is no desktop \"$2\""
 	ready || fail "$name is not installed"
+	[ "$command" != labwc ] || gpu_drivers
 	[ ! -e $run/on ] || fail "A desktop is running already"
 	rm -rf $run; mkdir -p -m 700 $run $run/user; touch $run/on
 	settings
 	/clock-pad /dev/input/event0 > $run/pad.log 2>&1 & pad=$!
 	i=0; until [ -s $run/devices ] || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
 	[ -s $run/devices ] || { rm -f $run/on; fail "The touch screen did not start: $(tail -n 1 $run/pad.log)"; }
-	sed 's/ /=/' $run/devices > $run/names; xorg
-	echo "Starting $name"; began=$(cut -d. -f1 /proc/uptime)
-	cat > $run/session <<-X
-		#!/bin/sh
-		export XDG_RUNTIME_DIR=$run/user XDG_CONFIG_HOME=/root/.config HOME=/root LANG=C.UTF-8 SHELL=/bin/sh
-		export QT_QPA_PLATFORMTHEME=lxqt QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
-		xset s off -dpms
-		exec dbus-run-session -- $command
-	X
-	chmod +x $run/session
-	cd /root && xinit $run/session -- /usr/bin/Xorg :0 vt1 -keeptty -novtswitch -sharevts -nolisten tcp \
-		-config $run/xorg.conf -logfile $run/xorg.log > $run/session.log 2>&1
-	dd if=/dev/zero of=/dev/fb0 bs=1920 count=800 2>/dev/null	# not a bit of the desktop stays
+	echo "Starting $name"; began=$(cut -d. -f1 /proc/uptime); cd /root
+	if [ "$command" = labwc ]; then
+		wayland
+		rm -f /run/seatd.sock; SEATD_VTBOUND=0 seatd > $run/seatd.log 2>&1 & seat=$!
+		i=0; until [ -S /run/seatd.sock ] || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
+		$run/session > $run/session.log 2>&1
+		kill $seat 2>/dev/null; wait $seat 2>/dev/null
+		: > $run/xorg.log
+	else
+		sed 's/ /=/' $run/devices > $run/names; xorg
+		cat > $run/session <<-X
+			#!/bin/sh
+			export XDG_RUNTIME_DIR=$run/user XDG_CONFIG_HOME=/root/.config HOME=/root LANG=C.UTF-8 SHELL=/bin/sh
+			export QT_QPA_PLATFORMTHEME=lxqt QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
+			xset s off -dpms
+			exec dbus-run-session -- $command
+		X
+		chmod +x $run/session
+		xinit $run/session -- /usr/bin/Xorg :0 vt1 -keeptty -novtswitch -sharevts -nolisten tcp \
+			-config $run/xorg.conf -logfile $run/xorg.log > $run/session.log 2>&1
+		dd if=/dev/zero of=/dev/fb0 bs=1920 count=800 2>/dev/null	# not a bit of the desktop stays
+	fi
 	kill $pad 2>/dev/null; wait $pad 2>/dev/null
 	stopped=; [ ! -e $run/stopped ] || stopped=1
 	cp $run/xorg.log $run/session.log /tmp/ 2>/dev/null; rm -rf $run

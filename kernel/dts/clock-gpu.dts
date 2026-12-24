@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * clock-sound.dts plus the GPU, a PowerVR GE8300 (22.40.54.30), and the display.
- * An experiment: no image or update uses this file. The GPU's address, interrupt and clocks are the ones of
+ * clock-sound.dts plus the GPU, a PowerVR GE8300 (22.40.54.30), and the display. Their
+ * drivers are loaded only when a desktop wants them. The GPU's address, interrupt and clocks are the ones of
  * Android's device tree ("clark"); the power domains are the ones of mt8167.dtsi.
  */
 #include "clock-sound.dts"
 
 / {
-	model = "Xiaomi Mi Smart Clock (GPU test)";
+	model = "Xiaomi Mi Smart Clock";
 
 	soc {
 		syscon@10006000 {

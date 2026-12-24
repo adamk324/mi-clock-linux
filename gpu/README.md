@@ -1,4 +1,4 @@
-# The GPU: an experiment
+# The GPU
 
 The clock has a PowerVR Rogue GE8300, version 22.40.54.30. On 2026-12-24 its own
 processor started for the first time under Linux and did 200 of 200 small jobs
@@ -18,8 +18,8 @@ the same result to the last pixel.
   writes there is not known.)
 - `build.sh` builds Mesa with the GE8300 patches of
   https://github.com/leow149/trimui-a133-mainline-port.
-- `kernel/dts/clock-gpu.dts` describes the GPU. No image uses it: start it with `kexec`
-  from the running system, so that an ordinary restart brings the usual clock back.
+- `kernel/dts/clock-gpu.dts` describes the GPU and the display. Nothing loads their drivers
+  at the start; `/clock-desktop` does for "LXQt (GPU)".
 
       modprobe powervr exp_hw_support=1 gpuid=22.67.54.30
 
@@ -43,7 +43,7 @@ lacks `fillModeNonSolid` (drawing outlines only).
 
 `kernel/clockdrm.c` is a small display driver (KMS). It leaves the panel as the bootloader
 started it, and only tells the display chip which picture to show, between two pictures. The
-GPU draws straight into that memory. `kernel/dts/clock-gpu.dts` has it too; no image does.
+GPU draws straight into that memory. `kernel/dts/clock-gpu.dts` has it too.
 
 `show.c` tries it: `show plain` for a test picture, `showgl.sh cpu|gpu` for moving graphics
 (a turning triangle under six see-through windows). Measured on 2026-12-24, 480x800:
@@ -58,12 +58,12 @@ pixel instead of every corner.
 
 ## The desktop
 
-`desktop.sh run` shows LXQt with the GPU: its panel and programs run under labwc (Wayland),
-which puts the windows together with OpenGL and turns the picture for the panel. Needs the
-packages `labwc wlr-randr seatd swaybg`, libudev-zero's library in `/root/gpu/lib` (there is no
-udevd), and `gbm-display.c` as `/root/gpu/gbm-display.so`: the display chip needs a picture in
-one unbroken piece of memory, which the GPU's driver does not give, so labwc gets it from the
-display driver.
+"LXQt (GPU)" in the clock's desktop list: LXQt's panel and programs run under labwc (Wayland),
+which puts the windows together with OpenGL and turns the picture for the panel.
+`rootfs/clock-desktop` starts it, and installs its parts: Alpine's packages, the GPU's firmware
+from Imagination, and `clock-gpu.tar.gz`, which `gpu.yml` builds and publishes as `gpu-<n>`:
+Mesa's driver, and `gbm-display.c`. The display chip needs a picture in one unbroken piece of
+memory, which the GPU's driver does not give, so labwc gets it from the display driver.
 
 - The clock's face comes back when labwc ends. The drivers stay loaded; idle, they take about
   2 MB.
@@ -71,4 +71,4 @@ display driver.
   window moves. OpenGL causes none.
 - Moving a 600x400 window: 52 pictures a second (the panel shows 55.6). With a full-screen
   picture as the background, `/root/background.jpg` or `.png`: 27.5. The GPU is at its limit.
-- Not there yet: the panel's tray (X11 only), and "Leave" in the menu is not tried.
+- Not there: the panel's tray (X11 only) and icons on the background.
