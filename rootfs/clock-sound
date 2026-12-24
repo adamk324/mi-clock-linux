@@ -17,7 +17,7 @@ volume() {
 	[ "$1" -ge 0 ] 2>/dev/null && [ "$1" -le 15 ] || fail "The volume goes from 0 to 15"
 	mkdir -p /etc/clock && echo "$1" > /etc/clock/volume
 	set_to "Voice Amp Playback Volume" "$1"
-	[ "$1" != 0 ] || amp off
+	if [ "$1" = 0 ]; then amp off; elif [ -e /run/bluetooth/playing ]; then amp on; fi
 }
 
 case $1 in
@@ -45,6 +45,9 @@ test)	# 1 s of 440 Hz at 1/16 of full scale, with soft ends
 		aplay -q -D hw:0,0 -t raw -f S16_LE -c 2 -r 48000; played=$?
 	amp off
 	[ $played = 0 ] || fail "The tone could not be played"
+	;;
+amp)	# for clock-bluetooth
+	amp "$2"
 	;;
 play)
 	[ -r "$2" ] || fail "There is no file $2"
