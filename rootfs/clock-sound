@@ -1,7 +1,7 @@
 #!/bin/sh
 # The speaker.
 #   clock-sound start         loads the drivers and connects the speaker
-#   clock-sound volume <n>    sets the volume, 0 (silent) to 15 (2 dB a step)
+#   clock-sound volume <n>    sets the volume, 0 (silent) to 10 (2 dB a step)
 #   clock-sound test          plays a short, quiet tone
 #   clock-sound play <file>   plays a .wav file
 # Needs alsa-utils, which the installed system fetches by itself.
@@ -42,9 +42,11 @@ mixer() {	# for every program: they can play at the same time, and the one speak
 }
 
 volume() {
-	[ "$1" -ge 0 ] 2>/dev/null && [ "$1" -le 15 ] || fail "The volume goes from 0 to 15"
+	[ "$1" -ge 0 ] 2>/dev/null || fail "The volume goes from 0 to 10"
+	# The chip could go on to +12 dB, but there anything at full strength is distorted: 10 is 0 dB.
+	[ "$1" -le 10 ] || set -- 10
 	mkdir -p /etc/clock && echo "$1" > /etc/clock/volume
-	set_to "Voice Amp Playback Volume" "$1"
+	set_to "Voice Amp Playback Volume" $(($1 > 0 ? $1 - 1 : 0))
 	# The driver turns the amplifier on while something plays, if this allows it
 	if [ "$1" = 0 ]; then set_to "Ext Spk Amp Switch" off; else set_to "Ext Spk Amp Switch" on; fi
 }
@@ -56,7 +58,7 @@ start)
 	done
 	i=0; until [ -e /dev/snd/controlC0 ] || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
 	[ -e /dev/snd/controlC0 ] || fail "There is no sound card"
-	volume "$(cat /etc/clock/volume 2>/dev/null || echo 3)"	# 3: -12 dB
+	volume "$(cat /etc/clock/volume 2>/dev/null || echo 4)"	# 4: -12 dB
 	# Music stream -> digital audio -> codec's line output -> amplifier
 	set_to "O03 I05 Switch" on
 	set_to "O04 I06 Switch" on

@@ -15,8 +15,8 @@ xorg="xorg-server xf86-video-fbdev xf86-input-evdev xinit xset font-dejavu"
 # "LXQt (GPU)": Mesa's driver for the clock's GPU (gpu/ in the repository), and the GPU's
 # firmware from its maker, both of a fixed version.
 gpu=/usr/lib/clock-gpu
-gpu_url=https://github.com/adamk324/mi-clock-linux/releases/download/gpu-5/clock-gpu.tar.gz
-gpu_sum=532dfb321ecc8ac43efa9ab8f1cd3a1ec11338a71cff4beb91b91884234f7b6a
+gpu_url=https://github.com/adamk324/mi-clock-linux/releases/download/gpu-8/clock-gpu.tar.gz
+gpu_sum=bf2ee19cd19da490d32c7dea77c8887facfed869435c3fc2055a62da6418f5da
 fw=/lib/firmware/powervr/rogue_22.67.54.30_v1.fw
 fw_url=https://gitlab.freedesktop.org/imagination/linux-firmware/-/raw/8a58f81883f7be458daa34e418cc4079f995b279/powervr/rogue_22.67.54.30_v1.fw
 fw_sum=cfe6f58db2ad604b1729349629510c5a3434b266c99ea886d2959887bff4fed8
@@ -287,7 +287,11 @@ remove)
 run)
 	about "$2" || fail "There is no desktop \"$2\""
 	ready || fail "$name is not installed"
-	[ "$command" != labwc ] || gpu_drivers
+	if [ "$command" = labwc ]; then
+		# An update may want newer parts; without a connection the old ones will do
+		[ "$(cat $gpu/ready)" = "$gpu_url" ] || ( gpu_parts )
+		gpu_drivers
+	fi
 	[ ! -e $run/on ] || fail "A desktop is running already"
 	rm -rf $run; mkdir -p -m 700 $run $run/user; touch $run/on
 	settings

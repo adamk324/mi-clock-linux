@@ -503,8 +503,8 @@ static void shell(const char *command)
 
 /* ---- volume ---- */
 
-#define LOUDEST 15		/* steps of 2 dB; 0 is silent */
-static int volume = 3;
+#define LOUDEST 10		/* steps of 2 dB; 0 is silent */
+static int volume = 4;
 static time_t volume_until;	/* show the bar until then */
 
 static void volume_read(void)
