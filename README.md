@@ -46,8 +46,9 @@ so it is switched off. The clock is only visible while it pairs, for 3 minutes a
 **Desktop:** **Desktop** in the menu opens LXQt, or installs it first (670 MB). JWM, IceWM and
 Xfce are offered as well, and a file in `/etc/clock/desktops` adds others (see
 `rootfs/clock-desktop`). The screen works as a touchpad: slide, tap to click, hold and slide
-to drag, hold or tap with two fingers for a right click, two fingers to scroll. A tap with
-three fingers shows the keyboard. The clock button on the panel goes back to the clock.
+to drag, hold and let go for a right click, two fingers to scroll. A tap with two fingers
+shows the keyboard. The clock button on the panel, or the keyboard's **Clock** key, goes
+back to the clock.
 X draws with the processor; the display chip itself mixes in the see-through keyboard,
 which `ui/clock-pad.c` draws on a layer of its own.
 

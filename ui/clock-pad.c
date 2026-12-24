@@ -5,8 +5,10 @@
  *   clock-pad [touch device]     until it is stopped
  *
  *   slide: move the pointer      tap: click          hold, then slide: drag
- *   hold and let go, or tap with two fingers: right click
- *   two fingers: scroll          tap with three fingers: keyboard on or off
+ *   hold and let go: right click
+ *   two fingers: scroll          tap with two fingers: keyboard on or off
+ *
+ * The touch chip follows two fingers at most.
  *
  * The keyboard is also shown while /run/desktop/keyboard exists. It is not a
  * window: the display chip has several layers, and mixes them by itself. Layer 0
@@ -134,7 +136,7 @@ static int device(const char *name, int pointer, FILE *paths)
 
 /* ---- the keyboard ---- */
 
-enum { K_SHIFT = 0x200, K_LAYER, K_HIDE, K_CTRL, K_ALT };	/* others: key codes, 0x100: with shift */
+enum { K_SHIFT = 0x200, K_LAYER, K_HIDE, K_CTRL, K_ALT, K_CLOCK };	/* others: key codes, 0x100: with shift */
 
 struct key { int x, y, w, h; char label[8]; int code; };
 static struct key keys[64], *held;
@@ -175,12 +177,13 @@ static void lay_out(void)
 {
 	static const struct { const char *s; int code; } top[] = {
 		{ "Esc", KEY_ESC }, { "Tab", KEY_TAB }, { "Ctrl", K_CTRL }, { "Alt", K_ALT }, { "<", KEY_LEFT },
-		{ "v", KEY_DOWN }, { "^", KEY_UP }, { ">", KEY_RIGHT }, { "Hide", K_HIDE } };
+		{ "v", KEY_DOWN }, { "^", KEY_UP }, { ">", KEY_RIGHT },
+		{ "Clock", K_CLOCK }, { "Hide", K_HIDE } };
 	int y = TOP + 4;
 
 	n_keys = 0;
-	for (int i = 0; i < 9; i++)
-		add(5 + i * 88, y, 84, 40, top[i].s, top[i].code);
+	for (int i = 0; i < 10; i++)
+		add(5 + i * 79, y, 75, 40, top[i].s, top[i].code);
 	y += 44;
 	for (int r = 0; r < 3; r++) {
 		const char *k = rows[layer_no < 2 ? shift : layer_no][r];
@@ -329,6 +332,13 @@ static void press(const struct key *k)
 	case K_CTRL: ctrl = !ctrl; break;
 	case K_ALT: alt = !alt; break;
 	case K_HIDE: keyboard(0); return;
+	case K_CLOCK:			/* the way back from every desktop */
+		if (!fork()) {
+			setsid();
+			execl("/clock-desktop", "clock-desktop", "stop", (char *)NULL);
+			_exit(127);
+		}
+		return;
 	default:
 		type(code);
 		if (!shift && !ctrl && !alt) {
@@ -448,8 +458,6 @@ static void touches(void)
 	} else if (!moved && most == 1) {
 		click(ms() - began > 450 ? BTN_RIGHT : BTN_LEFT);
 	} else if (!moved && most == 2) {
-		click(BTN_RIGHT);
-	} else if (!moved && most == 3) {
 		keyboard(!shown);
 	}
 	most = 0;
@@ -487,6 +495,7 @@ int main(int argc, char **argv)
 	}
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
+	signal(SIGCHLD, SIG_IGN);
 
 	for (int i = 0; i < W * H; i++)
 		layer[i] = 0;
