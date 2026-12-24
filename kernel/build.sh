@@ -107,6 +107,42 @@ s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVIS
 open(sys.argv[1], "w").write(s)
 P
 
+# Say which part of the GPU caused a fault: the firmware keeps a record of each.
+python3 - drivers/gpu/drm/imagination/pvr_dump.c <<'P'
+import sys
+s = open(sys.argv[1]).read()
+at = s.index("/**\n * pvr_dump_context_reset_notification()")
+s = s[:at] + """static void
+pvr_dump_hwr_info(struct pvr_device *pvr_dev)
+{
+	struct drm_device *drm_dev = from_pvr_device(pvr_dev);
+	struct rogue_fwif_hwrinfobuf *buf;
+	static u32 seen;
+
+	buf = pvr_fw_object_vmap(pvr_dev->fw_dev.fw_mem.hwrinfobuf_obj);
+	if (IS_ERR(buf))
+		return;
+	for (u32 i = 0; i < ROGUE_FWIF_HWINFO_MAX; i++) {
+		struct rogue_hwrinfo *h = &buf->hwr_info[i];
+
+		if (!h->hwr_number || h->hwr_number <= seen)
+			continue;
+		drm_info(drm_dev, "fault %u: type %u dm %u event %x flags %x bif_req %llx bif_mmu %llx catalogue %llx",
+			 h->hwr_number, h->hwr_type, h->dm, h->event_status, h->hwr_recovery_flags,
+			 h->hwr_data.bif_info.bif_req_status, h->hwr_data.bif_info.bif_mmu_status,
+			 h->hwr_data.bif_info.pc_address);
+	}
+	seen = buf->hwr_counter;
+	pvr_fw_object_vunmap(pvr_dev->fw_dev.fw_mem.hwrinfobuf_obj);
+}
+
+""" + s[at:]
+end = s.rindex("\n}")		# the function that reports a reset is the last one
+s = s[:end] + "\n\n	pvr_dump_hwr_info(pvr_dev);" + s[end:]
+s = s.replace('#include "pvr_dump.h"', '#include "pvr_dump.h"\n#include "pvr_fw.h"', 1)
+open(sys.argv[1], "w").write(s)
+P
+
 # For the GPU (see gpu/README.md); by leow149, GPL-2.0:
 # https://github.com/leow149/trimui-a133-mainline-port
 git apply "$here"/patches/*.patch
