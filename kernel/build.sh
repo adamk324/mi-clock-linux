@@ -19,7 +19,7 @@ git fetch -q --depth 1 "$KERNEL_REPO" "$KERNEL_COMMIT"
 git checkout -qf FETCH_HEAD
 git clean -qfdx
 
-# Our two additions: the early screen console and the device trees.
+# Our additions: the early screen console, the display driver and the device trees.
 cp "$here/clockfb.c" drivers/tty/serial/clockfb.c
 echo 'obj-$(CONFIG_CLOCKFB_EARLYCON) += clockfb.o' >> drivers/tty/serial/Makefile
 cat >> drivers/tty/serial/Kconfig <<'K'
@@ -27,6 +27,16 @@ cat >> drivers/tty/serial/Kconfig <<'K'
 config CLOCKFB_EARLYCON
 	bool "Early console on the Mi Smart Clock's framebuffer"
 	depends on ARM64 && VT && SERIAL_EARLYCON && FONT_8x16
+K
+cp "$here/clockdrm.c" drivers/gpu/drm/tiny/clockdrm.c
+echo 'obj-$(CONFIG_DRM_CLOCK) += clockdrm.o' >> drivers/gpu/drm/tiny/Makefile
+cat >> drivers/gpu/drm/tiny/Kconfig <<'K'
+
+config DRM_CLOCK
+	tristate "Mi Smart Clock display, as the bootloader leaves it"
+	depends on DRM && OF && HAS_IOMEM
+	select DRM_KMS_HELPER
+	select DRM_GEM_DMA_HELPER
 K
 cp "$here"/dts/*.dts arch/arm64/boot/dts/mediatek/
 
