@@ -127,7 +127,7 @@ def main():
         if a.update:
             c = Cpio()
             c.add("update.tar.gz", stat.S_IFREG | 0o644, read(a.update))
-            initrd += c.finish()
+            initrd += bytes(-len(initrd) % 4) + c.finish()
         cmdline = f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0")
         blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), image, initrd, tree, cmdline)
         # QEMU keeps its own device tree in the first MiB, so the shim goes after it.

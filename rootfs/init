@@ -65,6 +65,7 @@ if [ ! -e /etc/clock/installed ] && { device soc/mmc@11120000 || word test-disk;
 					rm -rf /disk/lib/modules && mv /disk/lib/modules.new /disk/lib/modules &&
 					cp /version /disk/version && sync
 			fi
+			[ ! -e /update.tar.gz ] || cp /update.tar.gz /disk/	# for QEMU
 			echo "Starting from the storage"
 			umount /tmp /dev/pts; mount --move /run /disk/run
 			mount --move /dev /disk/dev; umount /sys /proc
