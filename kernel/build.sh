@@ -89,6 +89,8 @@ old = """	pvr_cr_write32(pvr_dev, ROGUE_CR_SLC_CTRL_MISC, reg_val);
 """
 assert s.count(old) == 1
 s = s.replace("#include <linux/", "#include <drm/drm_print.h>\n#include <linux/", 1)
+at = s.index("\n", s.rindex("#include")) + 1
+s = s[:at] + "\n/* See pvr_vm_create_context() */\nextern bool pvr_te_needs_memory;\nbool pvr_te_needs_memory;\n" + s[at:]
 s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVISION);
 
 	if (pvr_cr_read64(pvr_dev, ROGUE_CR_CORE_ID__PBVNC) == 0x001600280036001eull ||
@@ -101,9 +103,49 @@ s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVIS
 			       ROGUE_CR_SLC_CTRL_BYPASS_REQ_IPF_CPF_EN);
 		reg_val |= ROGUE_CR_SLC_CTRL_MISC_ENABLE_PSG_HAZARD_CHECK_EN;
 		drm_info_once(from_pvr_device(pvr_dev), "using the workarounds for 22.40.54.30\\n");
+		pvr_te_needs_memory = true;
 	}
 
 """ + old)
+open(sys.argv[1], "w").write(s)
+P
+
+# While this version sets up its tiling unit, that writes to 0xf800000000, and stops for
+# ever if there is no memory. (Found by experiment: the later versions, whose firmware
+# we use, do not do this.) Give every address space some memory there.
+python3 - drivers/gpu/drm/imagination/pvr_vm.c <<'P'
+import sys
+s = open(sys.argv[1]).read()
+at = s.index("struct pvr_vm_context *\npvr_vm_create_context(")
+at = s.rindex("/**", 0, at)
+s = s[:at] + """extern bool pvr_te_needs_memory;
+
+static int
+pvr_vm_map_te_memory(struct pvr_vm_context *vm_ctx)
+{
+	struct pvr_gem_object *obj = pvr_gem_object_create(vm_ctx->pvr_dev, SZ_1M, 0);
+	int err;
+
+	if (IS_ERR(obj))
+		return PTR_ERR(obj);
+	err = pvr_vm_map(vm_ctx, obj, 0, 0xf800000000ull, SZ_1M);
+	pvr_gem_object_put(obj);	/* the mapping holds it now */
+	return err;
+}
+
+""" + s[at:]
+old = """	kref_init(&vm_ctx->ref_count);
+
+	return vm_ctx;
+"""
+assert s.count(old) == 1
+s = s.replace(old, """	kref_init(&vm_ctx->ref_count);
+
+	if (is_userspace_context && pvr_te_needs_memory && pvr_vm_map_te_memory(vm_ctx))
+		drm_warn(drm_dev, "no memory for the tiling unit\\n");
+
+	return vm_ctx;
+""")
 open(sys.argv[1], "w").write(s)
 P
 
