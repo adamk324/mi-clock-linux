@@ -15,6 +15,13 @@ minutes.
 Actions over Wi-Fi. The new kernel starts from the running one, so nothing is
 stored; the Wi-Fi login comes along. This has worked on the clock (build 19 to 20).
 
+**Installing (being tried on the clock):** **Info**, **Install** erases Android and joins
+its `super`, `cache` and `userdata` partitions into one Linux disk of 3.4 GB. Linux goes
+into `boot`; updates then replace only that. The other partitions are locked, and the
+partition table stays as it is. Tested in QEMU, with power cuts at five moments. On the
+clock, Linux starts from `boot` by itself; an image made with `--zstd` and your firmware
+fits there. Make a backup first: nothing else brings Android back.
+
 **Starting without a PC:** an image made with `--stock recovery.bin` works from the
 `recovery` partition (`fastboot flash recovery`), leaving Android in `boot`. Hold
 both volume buttons while the clock powers on to start it. From storage, LK needs

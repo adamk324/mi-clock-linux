@@ -141,11 +141,15 @@ def main():
     ap.add_argument("--firmware", help="folder with your clock's own Wi-Fi firmware files")
     ap.add_argument("--timezone", default="UTC0",
                     help="POSIX time zone, for example CET-1CEST,M3.5.0,M10.5.0/3")
+    ap.add_argument("--zstd", action="store_true", help="pack the system tighter, to write it to a partition")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
     initrd = (read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio") +
               system(a.kernel_dir) + personal(a.firmware, a.timezone))
+    if a.zstd:                  # small enough for the boot and recovery partitions
+        import zstandard
+        initrd = zstandard.ZstdCompressor(19).compress(initrd)
     blob, layout = build_blob(
         read(a.kernel_dir, "shim.bin"), read(a.kernel_dir, "Image"), initrd,
         fdt.parse(read(a.kernel_dir, a.dtb)), f"{CMDLINE} {a.append}".strip())
