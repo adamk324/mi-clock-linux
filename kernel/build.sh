@@ -51,25 +51,30 @@ sed -i 's/tm->tm_year = data\[RTC_OFFSET_YEAR\];/tm->tm_year = data[RTC_OFFSET_Y
 [ "$(grep -c ') + 68;\|\] + 68;\|tm_year - 68\|mktime64(1968, 1, 1\|mktime64(2095' $rtc)" = 6 ] &&
   ! grep -q 'start_time' $rtc || { echo "RTC edit failed"; exit 1; }
 
-# When the PC asks for data and none is ready, the USB controller notes an
-# "underrun". Clearing that note must not take back a packet that has been loaded
-# since: that lost 512 bytes now and then when the PC paused while reading.
-python3 - drivers/usb/musb/musb_gadget.c <<'P'
+# Windows resets the data channel when it goes on reading after a pause. The USB
+# controller's driver then took back the packet that was waiting to be sent, so
+# 512 bytes got lost each time. Keep it; it is sent with the new data toggle.
+python3 - drivers/usb/musb/musb_gadget_ep0.c <<'P'
 import sys
 s = open(sys.argv[1]).read()
-old = """	if (csr & MUSB_TXCSR_P_UNDERRUN) {
-		/* We NAKed, no big deal... little reason to care. */
+old = """					csr &= ~(MUSB_TXCSR_P_SENDSTALL |
+						 MUSB_TXCSR_P_SENTSTALL |
+						 MUSB_TXCSR_TXPKTRDY);
 """
 assert s.count(old) == 1
-s = s.replace(old, """	if ((csr & MUSB_TXCSR_P_UNDERRUN) && (csr & MUSB_TXCSR_TXPKTRDY)) {
-		tx_kept++;	/* a packet waits; the note can wait too */
-	} else if (csr & MUSB_TXCSR_P_UNDERRUN) {
-		/* We NAKed, no big deal... little reason to care. */
+s = s.replace(old, """					halts++;
+					halts_waiting += csr & MUSB_TXCSR_TXPKTRDY;
+					csr &= ~(MUSB_TXCSR_P_SENDSTALL |
+						 MUSB_TXCSR_P_SENTSTALL);
+					if (!halt_keeps)
+						csr &= ~MUSB_TXCSR_TXPKTRDY;
 """)
-at = s.index("/*\n * FIFO state update (e.g. data ready).")
-s = s[:at] + """static unsigned int tx_kept;
-module_param(tx_kept, uint, 0444);
-MODULE_PARM_DESC(tx_kept, "packets that clearing an underrun would have lost");
+at = s.index("/* ep0 is always musb->endpoints[0].ep_in */")
+s = s[:at] + """static unsigned int halts, halts_waiting;
+static bool halt_keeps = true;
+module_param(halts, uint, 0444);
+module_param(halts_waiting, uint, 0444);
+module_param(halt_keeps, bool, 0644);
 
 """ + s[at:]
 open(sys.argv[1], "w").write(s)
