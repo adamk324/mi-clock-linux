@@ -78,6 +78,18 @@ edit(GEN2 + "gl_p2p_kal.c", *((f"cfg80211_{n}_sta(prGlueInfo->prP2PInfo->prDevHa
                               for n in ("new", "del")))
 
 edit("connectivity/common/common_detect/wmt_gpio.h", ("#include <linux/of_gpio.h>\n", "", 1))
+# Pins of separate Wi-Fi chips. The clock's is inside the processor and has none.
+edit("connectivity/common/common_detect/wmt_gpio.c",
+     ("of_get_named_gpio(node,\n\t\t\t\t\tgpio_pin_name[i], 0);", "-1;", 1))
+
+# Writes of any length to these debug files could go past the end of the buffer.
+edit(GEN2 + "gl_proc.c", *((f"\tif ({cond})\n\t\tu4CopySize = count;",
+                            "\tu4CopySize = min_t(size_t, count, u4CopySize - 1);", n)
+                           for cond, n in (("u4CopySize >= count + 1", 2), ("u4CopySize >= count+1", 1),
+                                           ("u4CopySize >= (count + 1)", 1))))
+
+# "Elian" takes Wi-Fi passwords from a phone app over the air and logs them.
+edit("connectivity/wlan/gen2/Makefile", ("HAS_CONFIG_ELIAN_SUPPORT=y", "HAS_CONFIG_ELIAN_SUPPORT=n", 1))
 
 # strncpy() is gone from the kernel. The driver relies on its exact behaviour.
 with open(os.path.join(BASE, "include", "port-7.4.h"), "w", newline="\n") as f:
