@@ -61,7 +61,7 @@ if [ ! -e /etc/clock/installed ] && { device soc/mmc@11120000 || word test-disk;
 			if [ "$(cat /version)" != "$(cat /disk/version)" ] || [ ! -d "/disk/lib/modules/$(uname -r)" ]; then
 				echo "Setting up build $(cat /version)"
 				rm -rf /disk/lib/modules.new && cp -a /lib/modules /disk/lib/modules.new &&
-					cp -a /init /clock-* /wifi-* /packages /disk/ &&
+					cp -a /init /clock-* /wifi-* /packages /packages-disk /disk/ &&
 					rm -rf /disk/lib/modules && mv /disk/lib/modules.new /disk/lib/modules &&
 					cp /version /disk/version && sync
 			fi
@@ -156,8 +156,11 @@ if device soc/consys@18070000; then
 		# A login that came along with an update
 		[ ! -s /etc/clock/wpa.conf ] || /wifi-connect --saved
 		# An update can need programs that the installed system does not have yet
-		[ ! -e /etc/clock/installed ] || cmp -s /packages /etc/clock/packages ||
-			{ apk add $(cat /packages) && cp /packages /etc/clock/packages; }
+		# (packages), and there is room for some that the boot image leaves out
+		# (packages-disk).
+		if [ -e /etc/clock/installed ] && ! cat /packages /packages-disk | cmp -s - /etc/clock/packages; then
+			apk add $(cat /packages /packages-disk) && cat /packages /packages-disk > /etc/clock/packages
+		fi
 		# Look for updates a minute later, then every 6 hours. The interface shows it.
 		sleep 60
 		while :; do /clock-update check > /run/update.new 2>&1 && mv /run/update.new /run/update; sleep 21600; done
