@@ -241,7 +241,7 @@ if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 	cat > /clock-desktop <<-'X'
 		#!/bin/sh
 		case $1 in
-		list)	printf 'lxqt|installed|LXQt\nxfce|%s|Xfce (large)\n' "$([ -e /tmp/x ] && echo installed || echo available)" ;;
+		list)	printf 'lxqt|installed|LXQt\nlxqt-gpu|installed|LXQt (GPU)\njwm|available|JWM (tiny)\nicewm|available|IceWM (light)\nxfce|%s|Xfce (large)\n' "$([ -e /tmp/x ] && echo installed || echo available)" ;;
 		install) for i in 1 2 3 4; do echo "Installing, $i of 4"; sleep 1.5; done; touch /tmp/x; echo "Xfce (large) is installed" ;;
 		run)	sleep 5; [ "$2" = lxqt ] || { echo "$2 did not start"; exit 1; } ;;
 		esac

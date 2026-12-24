@@ -66,7 +66,7 @@ Mesa's driver, and `gbm-display.c`. The display chip needs a picture in one unbr
 memory, which the GPU's driver does not give, so labwc gets it from the display driver.
 
 - The clock's face comes back when labwc ends. The drivers stay loaded; idle, they take about
-  2 MB.
+  2 MB, and the GPU sleeps. It needs a nudge for that: the driver tries only once, too early.
 - labwc's Vulkan drawing (`WLR_RENDERER=vulkan`) looks fast, but causes GPU faults whenever a
   window moves. OpenGL causes none.
 - Moving a 600x400 window: 52 pictures a second (the panel shows 55.6). With a full-screen

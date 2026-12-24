@@ -897,7 +897,7 @@ static void layout(void)
 		break;
 	case DESKTOP:
 		for (int i = 0; desk_state == CHOOSING && i < n_desks; i++)
-			button(40, 72 + i * 62, 720, 56, "", OPEN_DESKTOP + i);
+			button(40, 68 + i * 60, 720, 54, "", OPEN_DESKTOP + i);
 		if (desk_state != ADDING)
 			button(300, 404, 200, 66, "Back", GO_HOME);
 		break;
@@ -1234,11 +1234,11 @@ static void draw_desktop(void)
 		const struct button *b = &buttons[i];
 
 		box(b->x, b->y, b->w, b->h, 16, b == held && over ? PRESSED : CARD);
-		text(&small, b->x + 24, b->y + 37, fit(&small, desks[i].name, 500), WHITE);
-		text(&small, b->x + b->w - 24 - width(&small, s), b->y + 37, s, desks[i].there ? ACCENT : GREY);
+		text(&small, b->x + 24, b->y + 36, fit(&small, desks[i].name, 500), WHITE);
+		text(&small, b->x + b->w - 24 - width(&small, s), b->y + 36, s, desks[i].there ? ACCENT : GREY);
 	}
 	if (desk_text[0])
-		centred(&small, W / 2, 396, fit(&small, desk_text, 760), GREY);
+		centred(&small, W / 2, 392, fit(&small, desk_text, 760), GREY);
 }
 
 static void draw_bluetooth(void)

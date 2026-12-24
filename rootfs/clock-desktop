@@ -211,6 +211,13 @@ gpu_drivers() {	# sets card and render; the drivers stay loaded, idle they take 
 	done
 }
 
+gpu_sleep() {	# the driver tries this only once, just after the last job, and that is often too early
+	power=/sys/bus/platform/devices/13000000.gpu/power
+	i=0; while [ "$(cat $power/runtime_status)" = active ] && [ $i -lt 10 ]; do
+		sleep 0.3; echo on > $power/control; echo auto > $power/control; sleep 0.2; i=$((i + 1))
+	done
+}
+
 wayland() {	# LXQt's panel and programs under labwc, which puts the windows together with the GPU
 	conf=$run/labwc; share=$run/share/applications; mkdir -p $conf $share
 	cat > $conf/rc.xml <<-'X'
@@ -294,6 +301,7 @@ run)
 		i=0; until [ -S /run/seatd.sock ] || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
 		$run/session > $run/session.log 2>&1
 		kill $seat 2>/dev/null; wait $seat 2>/dev/null
+		gpu_sleep &
 		: > $run/xorg.log
 	else
 		sed 's/ /=/' $run/devices > $run/names; xorg
