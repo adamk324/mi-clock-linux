@@ -6,8 +6,7 @@ from RAM, or installed in place of Android.
 
 **Status (2026-12-24): installed on a real clock, and all six images below work.** Alpine Linux
 runs on all four CPU cores with 980 MiB of RAM and starts in under a second. It has
-a touch interface with a clock face, brightness, Wi-Fi, system information, the
-text console and restart. It takes the time from the clock's own time chip, gives a
+a touch interface with four clock faces and a menu. It takes the time from the clock's own time chip, gives a
 root shell over the USB cable, and has Wi-Fi ready about two seconds after the start;
 networks are joined with an on-screen keyboard. The longest run so far is 23
 minutes.
@@ -31,6 +30,10 @@ no desktop yet. Close it before you use the other tools here: they share the con
 plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
 the volume, from 0 to 15. The amplifier is only on while it plays, so use this script.
 The volume can also be set with the clock's volume buttons and under **Settings**.
+
+**Clock faces:** swipe left or right on the clock for the next face (digital, analog, words,
+night), or pick one in the menu at the top left. The menu also has the settings, Wi-Fi,
+information, updates, the text console and restart.
 
 **Middle button:** a short press turns the screen off or on; a touch also turns it on.
 

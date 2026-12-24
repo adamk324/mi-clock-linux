@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 mkdir -p out/ui out/kernel
 python3 -c 'import PIL' 2>/dev/null && py=python3 || py=python
 $py ui/mkfont.py out/ui/font.h
-${CC:-aarch64-linux-gnu-gcc} -std=gnu11 -O2 -Wall -Wextra -Werror -static -s -Iout/ui ui/clock-ui.c -o out/kernel/clock-ui
+${CC:-aarch64-linux-gnu-gcc} -std=gnu11 -O2 -Wall -Wextra -Werror -static -s -Iout/ui ui/clock-ui.c -o out/kernel/clock-ui -lm
 ls -l out/kernel/clock-ui

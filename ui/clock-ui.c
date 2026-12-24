@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Touch interface for the Mi Smart Clock: a clock face, brightness, Wi-Fi, system
+ * Touch interface for the Mi Smart Clock: clock faces and a menu with brightness, volume, Wi-Fi, system
  * information, updates, the text console and restart. The volume buttons work on
  * every screen, and the middle (power) button turns the screen off and on. It draws straight to /dev/fb0 and
  * reads touches from an input device; it needs no library but libc.
@@ -14,6 +14,7 @@
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/kd.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -24,6 +25,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -488,10 +490,10 @@ static int can_install(void)
 
 /* ---- screens ---- */
 
-enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
-enum action { NONE, GO_HOME, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
+enum screen { HOME, MENU, FACES, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
+enum action { NONE, GO_HOME, GO_MENU, GO_FACES, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
 	      GO_UPDATE, INSTALL, GO_SETUP, CONTINUE, ERASE_ANDROID, SLIDER, VOLUME, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
-	      PICK = 0x100, KEY = 0x200 };
+	      SET_FACE = 0x80, PICK = 0x100, KEY = 0x200 };
 
 struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
 
@@ -500,6 +502,186 @@ struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
 #define ROWS 4
 
 static enum screen now = HOME;
+static time_t menu_until;		/* the menu closes by itself */
+
+/* ---- clock faces ---- */
+
+enum { DIGITAL, ANALOG, WORDS, NIGHT, N_FACES };
+static const char *const face_name[N_FACES] = { "Digital", "Analog", "Words", "Night" };
+static int face;
+
+#define THUMB_W 280
+#define THUMB_H 168
+static uint32_t thumb[N_FACES][THUMB_H][THUMB_W];
+
+static void face_set(int to)
+{
+	FILE *f;
+
+	face = (to + N_FACES) % N_FACES;
+	mkdir("/etc/clock", 0755);
+	f = fopen("/etc/clock/face", "w");
+	if (f) {
+		fprintf(f, "%s\n", face_name[face]);
+		fclose(f);
+	}
+}
+
+static void face_read(void)
+{
+	char s[32];
+
+	if (read_line("/etc/clock/face", s, sizeof(s)))
+		for (int i = 0; i < N_FACES; i++)
+			if (!strcmp(s, face_name[i]))
+				face = i;
+}
+
+/* A line with round ends and smooth edges; half is half its width. */
+static void stroke(float x0, float y0, float x1, float y1, float half, uint32_t c)
+{
+	float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+	int left = fminf(x0, x1) - half - 1, right = fmaxf(x0, x1) + half + 1;
+	int top = fminf(y0, y1) - half - 1, bottom = fmaxf(y0, y1) + half + 1;
+
+	for (int y = top; y <= bottom; y++)
+		for (int x = left; x <= right; x++) {
+			float t = len2 > 0 ? ((x - x0) * dx + (y - y0) * dy) / len2 : 0;
+			float d;
+
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			d = half + 0.5f - hypotf(x - x0 - t * dx, y - y0 - t * dy);
+			if (d > 0)
+				put(x, y, c, d >= 1 ? 255 : 255 * d);
+		}
+}
+
+/* From one distance to another from the middle of the dial; turn: 0 to 1, from 12. */
+static void ray(int x, int y, float turn, float from, float to, float half, uint32_t c)
+{
+	float s = sinf(turn * 6.2831853f), k = -cosf(turn * 6.2831853f);
+
+	stroke(x + s * from, y + k * from, x + s * to, y + k * to, half, c);
+}
+
+static void draw_analog(const struct tm *tm)
+{
+	static const struct { const char *s; int x, y; } n[] = {
+		{ "12", 0, -138 }, { "3", 152, 14 }, { "6", 0, 166 }, { "9", -152, 14 } };
+	float min = tm->tm_min + tm->tm_sec / 60.0f;
+	int x = 290, y = 240;
+	char s[32];
+
+	for (int i = 0; i < 60; i++)
+		ray(x, y, i / 60.0f, i % 5 ? 208 : 194, 214, i % 5 ? 1 : 3, i % 5 ? DIM : WHITE);
+	for (int i = 0; i < 4; i++)
+		centred(&mid, x + n[i].x, y + n[i].y, n[i].s, GREY);
+	ray(x, y, (tm->tm_hour % 12 + min / 60) / 12, 0, 112, 7, WHITE);
+	ray(x, y, min / 60, 0, 172, 5, WHITE);
+	ray(x, y, tm->tm_sec / 60.0f, -30, 186, 1.5f, ACCENT);
+	box(x - 11, y - 11, 23, 23, 11, ACCENT);
+	strftime(s, sizeof(s), "%A", tm);
+	centred(&mid, 660, 232, s, WHITE);
+	strftime(s, sizeof(s), "%e %B", tm);
+	centred(&small, 660, 276, s[0] == ' ' ? s + 1 : s, GREY);
+}
+
+static void draw_words(const struct tm *tm)
+{
+	static const char *const hours[] = { "twelve", "one", "two", "three", "four", "five", "six",
+		"seven", "eight", "nine", "ten", "eleven" };
+	static const char *const part[] = { "", "five", "ten", "quarter", "twenty", "twenty five", "half" };
+	int five = (tm->tm_min * 60 + tm->tm_sec + 150) / 300;	/* the nearest five minutes */
+	int late = five > 6;
+	const char *hour = hours[(tm->tm_hour + late) % 12];
+	char s[64];
+
+	centred(&mid, W / 2, 112, "It is", GREY);
+	if (five % 12 == 0) {
+		centred(&word, W / 2, 224, hour, WHITE);
+		centred(&word, W / 2, 334, "o'clock", ACCENT);
+	} else {
+		centred(&word, W / 2, 224, part[late ? 12 - five : five], WHITE);
+		snprintf(s, sizeof(s), "%s %s", late ? "to" : "past", hour);
+		centred(&word, W / 2, 334, s, ACCENT);
+	}
+	strftime(s, sizeof(s), "%A, %e %B", tm);
+	centred(&small, W / 2, 432, s, GREY);
+}
+
+static void draw_face(int which)
+{
+	time_t t = time(NULL);
+	struct tm tm = *localtime(&t);
+	uint32_t colour = which == NIGHT ? 0x8a1a10 : WHITE;
+	char s[64];
+
+	if (tm.tm_year < 120) {			/* the time is not set */
+		centred(&big, W / 2, 300, "--:--", colour);
+		centred(&small, W / 2, 390, "The time is not set", which == NIGHT ? colour : GREY);
+		return;
+	}
+	if (which == ANALOG) {
+		draw_analog(&tm);
+		return;
+	}
+	if (which == WORDS) {
+		draw_words(&tm);
+		return;
+	}
+	strftime(s, sizeof(s), "%H:%M", &tm);
+	centred(&big, W / 2, which == NIGHT ? 340 : 310, s, colour);
+	if (which == NIGHT)
+		return;
+	strftime(s, sizeof(s), "%A, %e %B %Y", &tm);
+	centred(&mid, W / 2, 398, s, GREY);
+	box(100, 438, 10 * tm.tm_sec + 10, 5, 2, ACCENT);	/* seconds */
+}
+
+/* Small pictures of all faces, made with the big ones. */
+static void draw_thumbs(void)
+{
+	for (int f = 0; f < N_FACES; f++) {
+		memset(back, 0, sizeof(back));
+		draw_face(f);
+		for (int j = 0; j < THUMB_H; j++)
+			for (int i = 0; i < THUMB_W; i++) {
+				int x0 = i * W / THUMB_W, x1 = (i + 1) * W / THUMB_W;
+				int y0 = j * H / THUMB_H, y1 = (j + 1) * H / THUMB_H;
+				int r = 0, g = 0, b = 0, n = (x1 - x0) * (y1 - y0);
+
+				for (int x = x0; x < x1; x++)
+					for (int y = y0; y < y1; y++) {
+						uint32_t p = back[W - 1 - x][y];
+
+						r += p >> 16 & 255;
+						g += p >> 8 & 255;
+						b += p & 255;
+					}
+				thumb[f][j][i] = r / n << 16 | g / n << 8 | b / n;
+			}
+	}
+	memset(back, 0, sizeof(back));
+}
+
+static void draw_faces(void)
+{
+	for (int f = 0; f < N_FACES; f++) {
+		int x = f % 2 ? 420 : 100, y = f / 2 ? 214 : 12;
+
+		box(x - 4, y - 4, THUMB_W + 8, THUMB_H + 8, 12, f == face ? ACCENT : CARD);
+		for (int j = 0; j < THUMB_H; j++)
+			for (int i = 0; i < THUMB_W; i++)
+				put(x + i, y + j, thumb[f][j][i], 255);
+		centred(&small, x + THUMB_W / 2, y + THUMB_H + 24, face_name[f], f == face ? WHITE : GREY);
+	}
+}
+
+static void menu_icon(uint32_t c)
+{
+	for (int i = 0; i < 3; i++)
+		box(34, 36 + i * 13, 42, 5, 2, c);
+}
 static struct button buttons[48];	/* of the current screen */
 static int n_buttons;
 static const struct button *held;	/* the button the finger went down on */
@@ -528,11 +710,21 @@ static void layout(void)
 	n_buttons = 0;
 	switch (now) {
 	case HOME:
-		button(32, 344, 138, 100, "Settings", GO_LIGHTS);
-		button(181, 344, 138, 100, "Wi-Fi", GO_WIFI);
-		button(330, 344, 138, 100, "Info", GO_INFO);
-		button(479, 344, 138, 100, "Console", GO_CONSOLE);
-		button(628, 344, 138, 100, "Restart", GO_RESTART);
+		button(0, 0, 130, 110, "", GO_MENU);
+		break;
+	case MENU:
+		button(12, 14, 300, 70, "Clock face", GO_FACES);
+		button(12, 90, 300, 70, "Settings", GO_LIGHTS);
+		button(12, 166, 300, 70, "Wi-Fi", GO_WIFI);
+		button(12, 242, 300, 70, "Info", GO_INFO);
+		button(12, 318, 300, 70, "Console", GO_CONSOLE);
+		button(12, 394, 300, 70, "Restart", GO_RESTART);
+		button(340, 0, 460, 480, "", GO_HOME);	/* beside it: close */
+		break;
+	case FACES:
+		for (int i = 0; i < N_FACES; i++)
+			button(i % 2 ? 420 : 100, i / 2 ? 214 : 12, THUMB_W, THUMB_H + 34, "", SET_FACE + i);
+		button(300, 416, 200, 56, "Back", GO_HOME);
 		break;
 	case LIGHTS:
 		button(60, 74, 680, 100, "", SLIDER);
@@ -842,31 +1034,36 @@ static void draw_volume(void)
 
 static void draw(int all)
 {
-	time_t t = time(NULL);
-	struct tm tm = *localtime(&t);
 	char s[64];
 	int dbm;
 
 	if (now == CONSOLE)
 		return;
+	if (now == MENU && time(NULL) > menu_until)
+		now = HOME;
 	layout();
+	if (now == FACES)
+		draw_thumbs();
 	memset(back, 0, sizeof(back));
 
 	switch (now) {
 	case HOME:
+	case MENU:
+		draw_face(face);
 		dbm = link_signal();
-		if (dbm)
-			fan(738, 62, bars(dbm), WHITE);
-		if (tm.tm_year < 120) {		/* the time is not set */
-			centred(&big, W / 2, 210, "--:--", WHITE);
-			centred(&small, W / 2, 280, "The time is not set", GREY);
+		if (dbm && face != NIGHT)
+			fan(738, 62, bars(dbm), GREY);
+		if (now == HOME) {
+			menu_icon(face == NIGHT ? 0x4a100a : GREY);
 			break;
 		}
-		strftime(s, sizeof(s), "%H:%M", &tm);
-		centred(&big, W / 2, 210, s, WHITE);
-		strftime(s, sizeof(s), "%A, %e %B %Y", &tm);
-		centred(&mid, W / 2, 285, s, GREY);
-		box(250, 312, 5 * tm.tm_sec + 5, 4, 2, ACCENT);	/* seconds */
+		for (int i = 0; i < W; i++)	/* the face goes into the background */
+			for (int j = 0; j < H; j++)
+				back[i][j] = back[i][j] >> 2 & 0x3f3f3f;
+		box(-24, 0, 348, H, 24, 0x14161a);
+		break;
+	case FACES:
+		draw_faces();
 		break;
 	case LIGHTS: {
 		snprintf(s, sizeof(s), "Brightness %d%%", level);
@@ -909,10 +1106,15 @@ static void draw(int all)
 	for (const struct button *b = buttons; b < buttons + n_buttons; b++)
 		if (b->label[0]) {
 			box(b->x, b->y, b->w, b->h, now == KEYS ? 14 : 22, b == held && over ? b->down : b->col);
-			centred(&small, b->x + b->w / 2, b->y + b->h / 2 + 9, b->label, WHITE);
+			if (now == MENU)
+				text(&small, b->x + 28, b->y + b->h / 2 + 9, b->label, WHITE);
+			else
+				centred(&small, b->x + b->w / 2, b->y + b->h / 2 + 9, b->label, WHITE);
 		}
-	if ((now == HOME || now == INFO) && update_waiting())	/* a dot on Info, then on Update */
-		box(now == HOME ? 446 : can_install() ? 482 : 602, now == HOME ? 354 : 386, 14, 14, 7, ACCENT);
+	/* An update: a dot on the menu icon, then on Info, then on Update */
+	if (((now == HOME && face != NIGHT) || now == MENU || now == INFO) && update_waiting())
+		box(now == HOME ? 82 : now == MENU ? 278 : can_install() ? 482 : 602,
+		    now == HOME ? 30 : now == MENU ? 270 : 386, 14, 14, 7, ACCENT);
 	if (time(NULL) < volume_until && now != LIGHTS)
 		draw_volume();
 	if (dark && light_max <= 0)	/* no light to turn off */
@@ -1004,7 +1206,17 @@ static void act(int a)
 		}
 		return;
 	}
+	if (a >= SET_FACE) {
+		face_set(a - SET_FACE);
+		now = HOME;
+		return;
+	}
 	switch (a) {
+	case GO_MENU:
+		menu_until = time(NULL) + 20;
+		now = MENU;
+		break;
+	case GO_FACES: now = FACES; break;
 	case GO_HOME:
 		job_stop();
 		now = HOME;
@@ -1064,7 +1276,7 @@ static void act(int a)
 /* what: 1 down, 0 moved, -1 up */
 static void finger(int what, int x, int y)
 {
-	static int leaving, waking;
+	static int leaving, waking, from_x, from_y;
 
 	if (dark && what == 1) {	/* this touch only turns the screen on */
 		waking = 1;
@@ -1086,8 +1298,15 @@ static void finger(int what, int x, int y)
 		}
 		return;
 	}
-	if (what == 1)
+	if (what == 1) {
 		held = hit(x, y);
+		from_x = x;
+		from_y = y;
+	}
+	if (now == HOME && what == -1 && abs(x - from_x) > 120 && abs(y - from_y) < 120) {
+		held = NULL;		/* a swipe: the next face, or the one before */
+		face_set(face + (x < from_x ? 1 : -1));
+	}
 	over = held && hit(x, y) == held;
 	if (held && held->act == SLIDER) {
 		if (what >= 0)
@@ -1189,6 +1408,7 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	light_init();
 	screen_on(1);
+	face_read();
 	volume_read();
 	if (read_line("/version", s, sizeof(s)))
 		build = atoi(s);
