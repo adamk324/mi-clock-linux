@@ -153,6 +153,14 @@ fi
 # The volume buttons, after the touch panel, which has to be event0.
 if device soc/keypad@10002000; then load Buttons mt6779-keypad mtk-pmic-keys; fi
 
+# More room in the memory: what has not been used for a while is compressed, to about a third.
+more_memory() {
+	modprobe zram && echo 512M > /sys/block/zram0/disksize && mkswap /dev/zram0 && swapon -p 100 /dev/zram0 || return
+	echo 100 > /proc/sys/vm/swappiness	# cheaper here than reading a file again
+	echo 0 > /proc/sys/vm/page-cluster	# one page at a time: nothing has to be sought
+}
+more_memory > /run/memory.log 2>&1 &
+
 # The speaker. A clock that has just been updated may still have to fetch the tools.
 sound() { [ ! -x /usr/bin/amixer ] || /clock-sound start > /run/sound.log 2>&1; }
 if device sound; then sound & fi
@@ -188,6 +196,7 @@ if word test-boot-update; then /clock-update install; echo "update: $?"; fi
 if word test-report; then
 	n=$(($(cat /root/starts 2>/dev/null || echo 0) + 1)); echo $n > /root/starts
 	echo "report: build $(cat /version) root $(awk '$2 == "/" {print $1, $3}' /proc/mounts | tail -n 1) starts $n"
+	sleep 2; echo "report: swap $(awk 'NR == 2 {print $1, $3 / 1024 " MB"}' /proc/swaps) sandbox $(ls /proc/self/ns | tr '\n' ' ')$(ls /proc/sys/kernel/seccomp)"
 	echo "report: disk $(cat /run/disk) modules $(ls /lib/modules) running $(uname -r)"
 	df -m / | tail -n 1; sync; reboot -f
 fi

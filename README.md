@@ -44,6 +44,9 @@ code on both screens. Music opens a page with the song, artist, app and phone, a
 to pause and skip. The chip announces Secure Connections, but no data gets through with it,
 so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
 
+**Chromium:** `apk add chromium`, then open it from the desktop's menu. It runs as a user of its
+own, with its sandbox on (`rootfs/clock-browser`). With 1 GB of memory, keep to a tab or two.
+
 **Your PC's mouse and keyboard:** `clock-control.bat` opens a window on Windows that passes them
 to the clock over the USB cable: to the desktop after a click into it, until F12, and on the
 clock face as taps. Keys can be held, which the keyboard on the screen cannot do.

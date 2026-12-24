@@ -1,0 +1,39 @@
+#!/bin/sh
+# Opens Chromium in the desktop that is open:  clock-browser [address...]
+#
+# Not as root, as everything else here runs, but as the user "web", who has only his own
+# files in /home/web. Then Chromium's sandbox works, too: a web page that takes over a part of
+# Chromium gets neither to the clock's settings nor to the Wi-Fi login. The user needs the
+# desktop's socket, the GPU and the speaker, and gets access to these alone.
+log=/tmp/clock-browser.log
+exec > $log 2>&1
+fail() { echo "$1"; exit 1; }
+[ "$(id -u)" = 0 ] || fail "Start this as root"
+command -v chromium-browser > /dev/null || fail "Chromium is not installed: apk add chromium"
+
+id web > /dev/null 2>&1 || adduser -D -h /home/web -g "Web browser" -s /bin/sh web || fail "No user for the browser"
+for g in audio video; do id -nG web | grep -qw $g || adduser web $g; done
+mkdir -p /home/web /run/web; chown web:web /home/web /run/web; chmod 700 /home/web /run/web
+for f in /dev/snd/*; do chgrp audio "$f"; chmod 660 "$f"; done
+for f in /dev/dri/renderD*; do [ ! -e "$f" ] || { chgrp video "$f"; chmod 660 "$f"; }; done
+
+set -- chromium-browser "$@"
+if [ -n "$WAYLAND_DISPLAY" ]; then
+	socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
+	# Through the folders, but not to look around in them
+	chmod 711 /run/desktop "$XDG_RUNTIME_DIR"
+	chgrp web "$socket" && chmod 660 "$socket" || fail "No access to the desktop"
+	screen="WAYLAND_DISPLAY=$socket XDG_SESSION_TYPE=wayland"
+	for v in MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER VK_DRIVER_FILES PVR_I_WANT_A_BROKEN_VULKAN_DRIVER LD_PRELOAD; do
+		eval "x=\$$v"; [ -z "$x" ] || screen="$screen $v=$x"
+	done
+else
+	command -v xhost > /dev/null || apk add xhost || fail "No access to the desktop"
+	xhost +si:localuser:web || fail "No access to the desktop"
+	screen="DISPLAY=${DISPLAY:-:0} LIBGL_ALWAYS_SOFTWARE=1"
+fi
+cd /home/web || exit 1
+# shellcheck disable=SC2086
+exec su -s /bin/sh web -c 'exec "$@"' sh env -i HOME=/home/web USER=web LOGNAME=web SHELL=/bin/sh \
+	PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ="$TZ" XDG_RUNTIME_DIR=/run/web XDG_CURRENT_DESKTOP="$XDG_CURRENT_DESKTOP" \
+	$screen dbus-run-session -- "$@"
