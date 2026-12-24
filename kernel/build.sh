@@ -128,7 +128,7 @@ pvr_vm_map_te_memory(struct pvr_vm_context *vm_ctx)
 
 	if (IS_ERR(obj))
 		return PTR_ERR(obj);
-	err = pvr_vm_map(vm_ctx, obj, 0, 0xf800000000ull, SZ_1M);
+	err = pvr_vm_map(vm_ctx, obj, 0, PVR_TE_MEMORY, SZ_1M);
 	pvr_gem_object_put(obj);	/* the mapping holds it now */
 	return err;
 }
@@ -141,11 +141,21 @@ old = """	kref_init(&vm_ctx->ref_count);
 assert s.count(old) == 1
 s = s.replace(old, """	kref_init(&vm_ctx->ref_count);
 
-	if (is_userspace_context && pvr_te_needs_memory && pvr_vm_map_te_memory(vm_ctx))
-		drm_warn(drm_dev, "no memory for the tiling unit\\n");
+	if (is_userspace_context && pvr_te_needs_memory) {
+		err = pvr_vm_map_te_memory(vm_ctx);
+		if (err)
+			drm_warn(drm_dev, "no memory for the tiling unit (%d)\\n", err);
+	}
 
 	return vm_ctx;
 """)
+old = """	if (is_user &&
+	    !pvr_find_heap_containing("""
+assert s.count(old) == 1
+s = s.replace(old, """	if (is_user && device_addr != PVR_TE_MEMORY &&
+	    !pvr_find_heap_containing(""")
+at = s.index("\n", s.rindex("#include")) + 1
+s = s[:at] + "\n#define PVR_TE_MEMORY 0xf800000000ull	/* see pvr_vm_map_te_memory() */\n" + s[at:]
 open(sys.argv[1], "w").write(s)
 P
 
