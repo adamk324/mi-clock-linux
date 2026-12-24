@@ -32,6 +32,8 @@ plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volu
 the volume, from 0 to 15. The amplifier is only on while it plays, so use this script.
 The volume can also be set with the clock's volume buttons and under **Settings**.
 
+**Middle button:** a short press turns the screen off or on; a touch also turns it on.
+
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
 and your firmware in `recovery` (both volume buttons at power-on).

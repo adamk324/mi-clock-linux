@@ -2,7 +2,7 @@
 /*
  * Touch interface for the Mi Smart Clock: a clock face, brightness, Wi-Fi, system
  * information, updates, the text console and restart. The volume buttons work on
- * every screen. It draws straight to /dev/fb0 and
+ * every screen, and the middle (power) button turns the screen off and on. It draws straight to /dev/fb0 and
  * reads touches from an input device; it needs no library but libc.
  *
  *   clock-ui [input device]      default /dev/input/event0
@@ -177,6 +177,20 @@ static int read_line(const char *path, char *buf, int size)
 /* ---- brightness, 1 to 100 ---- */
 
 static int light_max, level = 70;
+
+/* The light only: the panel and the interface go on. */
+static int dark;		/* the screen is off */
+
+static void screen_on(int on)
+{
+	FILE *f = fopen(LIGHT "bl_power", "w");
+
+	dark = !on;
+	if (f) {
+		fprintf(f, "%d\n", on ? 0 : 4);
+		fclose(f);
+	}
+}
 
 static void light_init(void)
 {
@@ -901,6 +915,8 @@ static void draw(int all)
 		box(now == HOME ? 446 : can_install() ? 482 : 602, now == HOME ? 354 : 386, 14, 14, 7, ACCENT);
 	if (time(NULL) < volume_until && now != LIGHTS)
 		draw_volume();
+	if (dark && light_max <= 0)	/* no light to turn off */
+		memset(back, 0, sizeof(back));
 	flush(all);
 }
 
@@ -1048,8 +1064,17 @@ static void act(int a)
 /* what: 1 down, 0 moved, -1 up */
 static void finger(int what, int x, int y)
 {
-	static int leaving;
+	static int leaving, waking;
 
+	if (dark && what == 1) {	/* this touch only turns the screen on */
+		waking = 1;
+		screen_on(1);
+		draw(1);
+	}
+	if (waking) {
+		waking = what != -1;
+		return;
+	}
 	if (now == CONSOLE) {		/* any tap comes back */
 		if (what == 1)
 			leaving = 1;
@@ -1083,12 +1108,20 @@ static void finger(int what, int x, int y)
 
 static void quit(int sig)
 {
+	screen_on(1);
 	text_mode(1);
 	_exit(sig ? 128 + sig : 0);
 }
 
-static void volume_key(int code)
+static void key(int code)
 {
+	if (code == KEY_POWER) {
+		screen_on(dark);
+		draw(1);
+		return;
+	}
+	if (code != KEY_VOLUMEUP && code != KEY_VOLUMEDOWN)
+		return;
 	volume_read();			/* it may have been set elsewhere */
 	volume_set(volume + (code == KEY_VOLUMEUP ? 1 : -1));
 	volume_until = time(NULL) + 3;
@@ -1116,8 +1149,8 @@ static void keys_read(int i)
 	int n;
 
 	while ((n = read(key_fd[i], &e, sizeof(e))) == sizeof(e))
-		if (e.type == EV_KEY && e.value && (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN))
-			volume_key(e.code);
+		if (e.type == EV_KEY && e.value == 1)
+			key(e.code);
 	if (!n || (n < 0 && errno != EAGAIN && errno != EINTR)) {
 		close(key_fd[i]);
 		key_fd[i] = -1;
@@ -1155,6 +1188,7 @@ int main(int argc, char **argv)
 	signal(SIGINT, quit);
 	signal(SIGPIPE, SIG_IGN);
 	light_init();
+	screen_on(1);
 	volume_read();
 	if (read_line("/version", s, sizeof(s)))
 		build = atoi(s);
@@ -1218,9 +1252,8 @@ int main(int argc, char **argv)
 				y = e[i].value;
 			else if (e[i].type == EV_KEY && e[i].code == BTN_TOUCH)
 				down = e[i].value;
-			else if (e[i].type == EV_KEY && e[i].value &&	/* QEMU sends them here */
-				 (e[i].code == KEY_VOLUMEUP || e[i].code == KEY_VOLUMEDOWN))
-				volume_key(e[i].code);
+			else if (e[i].type == EV_KEY && e[i].value == 1)	/* QEMU sends them here */
+				key(e[i].code);
 			else if (e[i].type == EV_SYN && e[i].code == SYN_REPORT) {
 				if (down || was)
 					finger(down - was, x, y);
