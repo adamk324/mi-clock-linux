@@ -66,6 +66,11 @@
 					mediatek,long-press-mode = <1>;
 					power-off-time-sec = <0>;
 
+					/* The driver goes by the order: power first, then "home". */
+					key-power {
+						linux,keycodes = <KEY_POWER>;
+					};
+
 					key-home {
 						linux,keycodes = <KEY_VOLUMEDOWN>;
 					};
