@@ -15,8 +15,8 @@ xorg="xorg-server xf86-video-fbdev xf86-input-evdev xinit xset font-dejavu"
 # "LXQt (GPU)": Mesa's driver for the clock's GPU (gpu/ in the repository), and the GPU's
 # firmware from its maker, both of a fixed version.
 gpu=/usr/lib/clock-gpu
-gpu_url=https://github.com/adamk324/mi-clock-linux/releases/download/gpu-8/clock-gpu.tar.gz
-gpu_sum=bf2ee19cd19da490d32c7dea77c8887facfed869435c3fc2055a62da6418f5da
+gpu_url=https://github.com/adamk324/mi-clock-linux/releases/download/gpu-9/clock-gpu.tar.gz
+gpu_sum=5e42d762c36c840acdaf08c1a66c0080bf768e461a4b8c5fde45170edc1880fc
 fw=/lib/firmware/powervr/rogue_22.67.54.30_v1.fw
 fw_url=https://gitlab.freedesktop.org/imagination/linux-firmware/-/raw/8a58f81883f7be458daa34e418cc4079f995b279/powervr/rogue_22.67.54.30_v1.fw
 fw_sum=cfe6f58db2ad604b1729349629510c5a3434b266c99ea886d2959887bff4fed8
