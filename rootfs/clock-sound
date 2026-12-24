@@ -8,16 +8,45 @@
 fail() { echo "$1"; exit 1; }
 set_to() { amixer -q -c 0 cset "name=$1" "$2" > /dev/null || fail "No sound control \"$1\""; }
 
-amp() {	# on, off: pin 51; off when nothing plays, and at volume 0
-	[ "$1" = off ] || [ "$(cat /etc/clock/volume 2>/dev/null)" != 0 ] || return 0
-	set_to "Ext Spk Amp Switch" "$1"
+mixer() {	# for every program: they can play at the same time, and the one speaker gets both sides
+	cat > /etc/asound.conf <<-'X'
+		pcm.!default {
+			type plug
+			slave.pcm "both_sides"
+		}
+		pcm.both_sides {
+			type route
+			slave { pcm "together" channels 2 }
+			ttable { 0.0 0.5  0.1 0.5  1.0 0.5  1.1 0.5 }
+		}
+		pcm.together {
+			type dmix
+			ipc_key 5150
+			ipc_perm 0666
+			slave { pcm "hw:0,0" rate 48000 channels 2 format S16_LE period_size 1024 buffer_size 8192 }
+		}
+		ctl.!default {
+			type hw
+			card 0
+		}
+		# For Bluetooth, straight to the speaker
+		pcm.speaker {
+			type plug
+			slave.pcm {
+				type route
+				slave { pcm "hw:0,0" channels 2 format S16_LE }
+				ttable { 0.0 0.5  0.1 0.5  1.0 0.5  1.1 0.5 }
+			}
+		}
+	X
 }
 
 volume() {
 	[ "$1" -ge 0 ] 2>/dev/null && [ "$1" -le 15 ] || fail "The volume goes from 0 to 15"
 	mkdir -p /etc/clock && echo "$1" > /etc/clock/volume
 	set_to "Voice Amp Playback Volume" "$1"
-	if [ "$1" = 0 ]; then amp off; elif [ -e /run/bluetooth/playing ]; then amp on; fi
+	# The driver turns the amplifier on while something plays, if this allows it
+	if [ "$1" = 0 ]; then set_to "Ext Spk Amp Switch" off; else set_to "Ext Spk Amp Switch" on; fi
 }
 
 case $1 in
@@ -33,29 +62,20 @@ start)
 	set_to "O04 I06 Switch" on
 	set_to "INT ADDA O03_O04 Switch" on
 	set_to "LINEOUT Mux" VOICE_AMP
+	mixer
 	;;
 volume)
 	volume "$2"
 	;;
 test)	# 1 s of 440 Hz at 1/16 of full scale, with soft ends
-	amp on
 	awk 'BEGIN { for (i = 0; i < 48000; i++) { e = i < 2400 ? i / 2400 : i > 45600 ? (48000 - i) / 2400 : 1
 		v = int(2048 * e * sin(6.28318530718 * 440 * i / 48000)); if (v < 0) v += 65536
 		printf "%02x%02x%02x%02x", v % 256, int(v / 256), v % 256, int(v / 256) } }' | xxd -r -p |
-		aplay -q -D hw:0,0 -t raw -f S16_LE -c 2 -r 48000; played=$?
-	amp off
-	[ $played = 0 ] || fail "The tone could not be played"
-	;;
-amp)	# for clock-bluetooth
-	amp "$2"
+		aplay -q -t raw -f S16_LE -c 2 -r 48000 || fail "The tone could not be played"
 	;;
 play)
 	[ -r "$2" ] || fail "There is no file $2"
-	amp on
-	trap 'amp off; exit 1' INT TERM
-	aplay -q -D plughw:0,0 "$2"; played=$?
-	amp off
-	[ $played = 0 ] || fail "The file could not be played"
+	aplay -q "$2" || fail "The file could not be played"
 	;;
 *)	sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

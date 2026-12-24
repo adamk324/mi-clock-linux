@@ -28,32 +28,12 @@ settings() {	# the clock's address and radio settings, from Android's own partit
 	done
 }
 
-amplifier() {	# on while a phone sends sound, off otherwise
-	bluealsa-cli monitor -p 2>/dev/null | while read -r what path name value; do
-		case "$what $name $value" in
-		*" Running true") touch $run/playing; /clock-sound amp on ;;
-		*" Running false"|PCMRemoved*) rm -f $run/playing; /clock-sound amp off ;;
-		esac
-	done
-}
-
 case $1 in
 start)
 	[ ! -e $run/on ] || { echo "Bluetooth is already on"; exit 0; }
 	command -v bluealsa > /dev/null || fail "The Bluetooth programs are missing"
 	mkdir -p $run /run/dbus /var/lib/bluealsa; settings; touch $run/on
 	modprobe hci_vhci; modprobe rfcomm
-	# The speaker has one channel, so it gets half of the left and half of the right.
-	cat > /etc/asound.conf <<-'X'
-		pcm.speaker {
-			type plug
-			slave.pcm {
-				type route
-				slave { pcm "hw:0,0" channels 2 format S16_LE }
-				ttable { 0.0 0.5  0.1 0.5  1.0 0.5  1.1 0.5 }
-			}
-		}
-	X
 	# Secure Connections: the chip offers it, but nothing gets through once it is used.
 	cat > /etc/bluetooth/main.conf <<-'X'
 		[General]
@@ -79,7 +59,6 @@ start)
 	# then never starts to play. bluealsa follows the phone's volume anyway.
 	keep player bluealsa-aplay --profile-a2dp --pcm=speaker --volume=none \
 		--pcm-buffer-time=240000 --pcm-period-time=40000
-	keep amplifier "$0" amplifier
 	keep watch "$0" watch
 	touch $run/ready
 	echo "Bluetooth is on"
@@ -87,9 +66,6 @@ start)
 	( for a in $(ctl devices Paired | awk '{print $2}'); do
 		timeout 12 bluetoothctl connect "$a" && break
 	done ) > $run/connect.log 2>&1 &
-	;;
-amplifier)
-	amplifier
 	;;
 watch)	# leaves the phone's name and song in files, for the interface
 	while :; do
@@ -164,10 +140,10 @@ forget)
 	for a in $(ctl devices Paired | awk '{print $2}'); do ctl remove "$a" > /dev/null; done; echo "Forgotten"
 	;;
 stop)
-	for n in watch amplifier player audio daemon chip; do
+	for n in watch player audio daemon chip; do
 		[ ! -s $run/$n.pid ] || kill -9 -- "-$(cat $run/$n.pid)" 2>/dev/null
 	done
-	/clock-sound amp off; rm -rf /run/bluetooth; echo "Bluetooth is off"
+	rm -rf /run/bluetooth; echo "Bluetooth is off"
 	;;
 *)	sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

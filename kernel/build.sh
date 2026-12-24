@@ -207,6 +207,71 @@ s = s.replace('#include "pvr_dump.h"', '#include "pvr_dump.h"\n#include "pvr_fw.
 open(sys.argv[1], "w").write(s)
 P
 
+# The speaker's amplifier: on while a program plays, off otherwise, instead of a switch that
+# every program would have to know. The switch now says whether it may turn on. The driver
+# also kept its data in a structure of another type; it has one of its own (mach_priv).
+python3 - sound/soc/mediatek/mt8167/mt8167s-es7243.c <<'P'
+import sys
+s = open(sys.argv[1]).read()
+get = "= snd_soc_card_get_drvdata(card);"
+assert s.count(get) >= 8
+s = s.replace(get, "= mt8167_evb_data(card);")
+old = "static const char * const mt8167_evb_pin_str["
+assert s.count(old) == 1
+s = s.replace(old, """static struct mt8167_evb_priv *mt8167_evb_data(struct snd_soc_card *card)
+{
+	struct mtk_soc_card_data *data = snd_soc_card_get_drvdata(card);
+
+	return data->mach_priv;
+}
+
+""" + old)
+old = "	long ext_spk_amp_en;\n"
+assert s.count(old) == 1
+s = s.replace(old, old + "	bool playing;\n")
+old = """	if (card_data->ext_spk_amp_en)
+		mt8167_evb_ext_spk_amp_turn_on(card);
+"""
+assert s.count(old) == 1
+s = s.replace(old, old.replace("->ext_spk_amp_en)", "->ext_spk_amp_en && card_data->playing)"))
+old = "/* Ext Spk Amp Switch */\nstatic int"
+assert s.count(old) == 1
+s = s.replace(old, """static int mt8167_evb_spk_prepare(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_card *card = snd_soc_substream_to_rtd(substream)->card;
+	struct mt8167_evb_priv *priv = mt8167_evb_data(card);
+
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+		priv->playing = true;
+		if (priv->ext_spk_amp_en)
+			mt8167_evb_ext_spk_amp_turn_on(card);
+	}
+	return 0;
+}
+
+static int mt8167_evb_spk_hw_free(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_card *card = snd_soc_substream_to_rtd(substream)->card;
+
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+		mt8167_evb_data(card)->playing = false;
+		mt8167_evb_ext_spk_amp_turn_off(card);
+	}
+	return 0;
+}
+
+static const struct snd_soc_ops mt8167_evb_spk_ops = {
+	.prepare = mt8167_evb_spk_prepare,
+	.hw_free = mt8167_evb_spk_hw_free,
+};
+
+""" + old)
+old = "		.id = DAI_LINK_INT_ADDA,\n"
+assert s.count(old) == 1
+s = s.replace(old, old + "		.ops = &mt8167_evb_spk_ops,\n")
+open(sys.argv[1], "w").write(s)
+P
+
 # For the GPU (see gpu/README.md); by leow149, GPL-2.0:
 # https://github.com/leow149/trimui-a133-mainline-port
 git apply "$here"/patches/*.patch
