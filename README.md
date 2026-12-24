@@ -1,9 +1,10 @@
 # Linux on the Xiaomi Mi Smart Clock
 
 Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
-MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
+MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen). It can be tried
+from RAM, or installed in place of Android.
 
-**Status (2026-12-24): all six images below work on a real clock.** Alpine Linux
+**Status (2026-12-24): installed on a real clock, and all six images below work.** Alpine Linux
 runs on all four CPU cores with 980 MiB of RAM and starts in under a second. It has
 a touch interface with a clock face, brightness, Wi-Fi, system information, the
 text console and restart. It takes the time from the clock's own time chip, gives a
@@ -54,8 +55,8 @@ at a time, and the log is on the clock's screen from the first moment:
 | 5 | backlight, real-time clock and the touch interface (`ui/`) | `clock-ui.dtb` |
 | 6 | Wi-Fi | `clock-wifi.dtb` |
 
-The storage (eMMC) driver is a module that **nothing loads by itself**, so the
-clock's Android stays as it is. Loaded by hand and read-only, it works: 21 of 25
+Until you tap **Install**, every partition is locked against writing, so the clock's
+Android stays as it is. Reading was checked first: 21 of 25
 partitions matched a backup, among them the 1.5 GB `super`.
 Add `--append checks` to `mkboot.py` to test the timer, memory and cores and to
 load the drivers one by one, and `--append memtest=4` to have the kernel test its
