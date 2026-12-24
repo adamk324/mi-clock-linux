@@ -39,7 +39,10 @@ information, updates, the text console and restart.
 
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
-and your firmware in `recovery` (both volume buttons at power-on).
+and your firmware in `recovery` (both volume buttons at power-on). With
+`--stock recovery.bin --append "no-disk from-recovery"` it stays in memory, also when the
+installed system is damaged. If only `boot` is damaged, join Wi-Fi there and run
+`/clock-update fetch && /clock-disk write-boot /tmp/update/boot.gz`.
 
 **Starting without a PC:** an image made with `--stock recovery.bin` works from the
 `recovery` partition (`fastboot flash recovery`), leaving Android in `boot`. Hold
