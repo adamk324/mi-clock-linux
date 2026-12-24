@@ -1,0 +1,72 @@
+#!/bin/sh
+# Update the clock from the builds that GitHub Actions publishes.
+#   clock-update check         prints "new <build>" or "latest <build>"
+#   clock-update install       downloads the newest build and starts it
+#   clock-update file <file>   starts an update file that is already here
+#
+# Nothing is stored: the new kernel starts from the running one (kexec), with the
+# firmware, time zone and Wi-Fi login of this system. A restart brings Android back.
+repo=adamk324/mi-clock-linux
+name=clock-update.tar.gz
+have=$(cat /version 2>/dev/null || echo 0)
+dir=/tmp/update
+
+fail() { echo "$1"; rm -rf $dir; exit 1; }
+get() { curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --retry 2 "$@"; }
+
+newest() {	# sets $build: the newest release that has an update file
+	build=$(get --max-time 30 "https://api.github.com/repos/$repo/releases?per_page=10" |
+		sed -n "s|.*\"browser_download_url\": *\"https://github.com/$repo/releases/download/build-\([0-9]*\)/$name\".*|\1|p" |
+		sort -rn | head -n 1)
+	[ -n "$build" ] || fail "GitHub did not answer; is the clock online?"
+}
+
+start() {	# file
+	echo "Checking the files"
+	cd $dir && tar -xzf "$1" && sha256sum -c -s SHA256SUMS || fail "The update is damaged"
+	for f in Image initramfs.cpio clock.dtb cmdline version; do [ -s $f ] || fail "The update is incomplete"; done
+
+	# What belongs to this clock and is not in the public update.
+	mkdir -p /etc/clock
+	[ ! -s /run/wpa.conf ] || ! wpa_cli -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED' ||
+		cp /run/wpa.conf /etc/clock/wpa.conf
+	( cd / && find lib/firmware etc/clock timezone | cpio -o -H newc ) > mine.cpio 2>/dev/null || fail "Out of memory"
+	cat initramfs.cpio mine.cpio > initrd && rm initramfs.cpio mine.cpio
+
+	echo "Loading build $(cat version)"
+	kexec -l Image --initrd=initrd --dtb="${CLOCK_DTB:-clock.dtb}" \
+		--command-line="$(cat cmdline)${CLOCK_CMDLINE:+ $CLOCK_CMDLINE}" > kexec.log 2>&1 ||
+		{ tail -n 2 kexec.log; fail "The new kernel could not be loaded"; }
+	echo "Starting build $(cat version)"; sleep 1
+
+	# The Wi-Fi chip writes to memory by itself, so it has to be off first.
+	killall wpa_supplicant udhcpc 2>/dev/null
+	if [ -c /dev/wmtWifi ]; then
+		ip link set wlan0 down
+		echo 0 > /dev/wmtWifi || { kexec -u; fail "Wi-Fi did not turn off; not updating"; }
+	fi
+	sync; kexec -e
+	fail "The new kernel did not start"
+}
+
+case $1 in
+check)
+	newest
+	[ "$build" -gt "$have" ] && echo "new $build" || echo "latest $have"
+	;;
+install)
+	newest
+	[ "$build" -gt "$have" ] || fail "Build $have is the newest"
+	rm -rf $dir; mkdir -p $dir
+	url=https://github.com/$repo/releases/download/build-$build
+	echo "Downloading build $build"
+	get --max-time 300 -o $dir/$name "$url/$name" && get --max-time 30 -o $dir/$name.sha256 "$url/$name.sha256" ||
+		fail "The download failed"
+	(cd $dir && sha256sum -c -s $name.sha256) || fail "The download is damaged"
+	start $dir/$name
+	;;
+file)
+	rm -rf $dir; mkdir -p $dir; start "$2"
+	;;
+*)	sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

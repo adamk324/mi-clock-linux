@@ -116,7 +116,17 @@ fi
 if device soc/consys@18070000; then
 	(
 		modprobe mtk_wmt_detect && /clock-wifi && echo 1 > /dev/wmtWifi && ip link set wlan0 up
+		# A login that came along with an update
+		[ ! -s /etc/clock/wpa.conf ] || /wifi-connect --saved
+		# Look for updates a minute later, then every 6 hours. The interface shows it.
+		sleep 60
+		while :; do /clock-update check > /run/update.new 2>&1 && mv /run/update.new /run/update; sleep 21600; done
 	) > /run/wifi.log 2>&1 &
+fi
+
+# For QEMU: start the update file that tools/qemu_test.py --update put here
+if word test-update; then
+	CLOCK_DTB=/sys/firmware/fdt CLOCK_CMDLINE="console=ttyAMA0 updated" /clock-update file /update.tar.gz
 fi
 
 input=/dev/input/event0
@@ -142,7 +152,13 @@ if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 		[ "$pass" = "aB1." ] || [ -z "$pass" ] || { echo "could not join the network; is the password right?"; exit 1; }
 		echo "joined after 3 s"; echo "address 192.0.2.7/24"; echo "internet: yes"
 	X
-	chmod +x /wifi-scan /wifi-connect
+	cat > /clock-update <<-'X'
+		#!/bin/sh
+		sleep 1; [ "$1" = check ] && { echo "new 99"; exit 0; }
+		for l in "Downloading build 99" "Checking the files" "Loading build 99" "Starting build 99"; do echo "$l"; sleep 3; done
+		echo "The new kernel did not start"; exit 1
+	X
+	chmod +x /wifi-scan /wifi-connect /clock-update; echo "new 99" > /run/update
 	event() {	# type, code, value: a struct input_event with time 0
 		z='\0\0\0\0\0\0\0\0'
 		printf "$z$z\\$(printf %o "$1")\\0\\$(printf %o $(($2 & 255)))\\$(printf %o $(($2 >> 8)))\\$(printf %o $(($3 & 255)))\\$(printf %o $(($3 >> 8)))\\0\\0"

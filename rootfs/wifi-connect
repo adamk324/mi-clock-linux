@@ -1,30 +1,35 @@
 #!/bin/sh
 # Join a Wi-Fi network. The name and the password are two lines of input (from the
 # touch interface), or two arguments in base64 (from tools/wifi.ps1).
+# "wifi-connect --saved" uses the login that an update brought along.
 # Everything stays in memory: a restart forgets it.
-if [ $# -gt 0 ]; then
-	ssid=$(echo "$1" | base64 -d); pass=$(echo "$2" | base64 -d)
-else
-	IFS= read -r ssid; IFS= read -r pass
-fi
 trap 'killall wpa_supplicant udhcpc 2>/dev/null; exit 1' TERM
 umask 077
-hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
-{
-	echo 'ctrl_interface=/run/wpa_supplicant'
-	echo 'network={'
-	echo "	ssid=$(hex "$ssid")"
-	if [ -n "$pass" ]; then
-		[ ${#pass} -ge 8 ] && [ ${#pass} -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters" >&2; exit 1; }
-		# Only the derived key is kept, not the password.
-		echo "	psk=$(wpa_passphrase "$ssid" "$pass" | sed -n 's/^[ \t]*psk=//p')"
+if [ "$1" = --saved ]; then
+	cp /etc/clock/wpa.conf /run/wpa.conf || exit 1
+else
+	if [ $# -gt 0 ]; then
+		ssid=$(echo "$1" | base64 -d); pass=$(echo "$2" | base64 -d)
 	else
-		echo '	key_mgmt=NONE'
+		IFS= read -r ssid; IFS= read -r pass
 	fi
-	echo '	scan_ssid=1'
-	echo '}'
-} > /run/wpa.conf || exit 1
-grep -q '^	psk=[0-9a-f]\|key_mgmt=NONE' /run/wpa.conf || { echo "could not make the key"; exit 1; }
+	hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+	{
+		echo 'ctrl_interface=/run/wpa_supplicant'
+		echo 'network={'
+		echo "	ssid=$(hex "$ssid")"
+		if [ -n "$pass" ]; then
+			[ ${#pass} -ge 8 ] && [ ${#pass} -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters" >&2; exit 1; }
+			# Only the derived key is kept, not the password.
+			echo "	psk=$(wpa_passphrase "$ssid" "$pass" | sed -n 's/^[ \t]*psk=//p')"
+		else
+			echo '	key_mgmt=NONE'
+		fi
+		echo '	scan_ssid=1'
+		echo '}'
+	} > /run/wpa.conf || exit 1
+	grep -q '^	psk=[0-9a-f]\|key_mgmt=NONE' /run/wpa.conf || { echo "could not make the key"; exit 1; }
+fi
 
 killall wpa_supplicant udhcpc 2>/dev/null; sleep 1
 ip link set wlan0 up || exit 1

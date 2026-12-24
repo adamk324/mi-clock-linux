@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import socket
+import stat
 import struct
 import subprocess
 import tempfile
@@ -19,7 +20,8 @@ import time
 import zlib
 
 import fdt
-from mkboot import BLOB, CMDLINE, KERNEL, ROOT, build_blob, read
+from cpio import Cpio
+from mkboot import BLOB, CMDLINE, KERNEL, ROOT, build_blob, personal, read, system
 
 QEMU = os.environ.get("QEMU", r"C:\Program Files\qemu\qemu-system-aarch64.exe"
                       if os.name == "nt" else "qemu-system-aarch64")
@@ -70,6 +72,7 @@ def save_png(path, fb):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--append", default="")
+    ap.add_argument("--update", help="update file to put in the system as /update.tar.gz")
     ap.add_argument("--seconds", type=float, default=25)
     ap.add_argument("--port", type=int, default=4455)
     ap.add_argument("--out", required=True)
@@ -89,10 +92,13 @@ def main():
         chosen.props.pop("stdout-path", None)
         chosen.children.append(clock.child("chosen").child("framebuffer@7f2c0000"))
 
-        blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), read(kdir, "Image"),
-                             read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio"), tree,
-                             f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0"),
-                             ui=read(kdir, "clock-ui"), wifi=read(kdir, "clock-wifi"))
+        initrd = read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio") + system(kdir) + personal()
+        if a.update:
+            c = Cpio()
+            c.add("update.tar.gz", stat.S_IFREG | 0o644, read(a.update))
+            initrd += c.finish()
+        cmdline = f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0")
+        blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), read(kdir, "Image"), initrd, tree, cmdline)
         # QEMU keeps its own device tree in the first MiB, so the shim goes after it.
         with open(p("shim"), "wb") as f:
             f.write(blob[:4096])

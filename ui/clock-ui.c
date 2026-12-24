@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Touch interface for the Mi Smart Clock: a clock face, brightness, Wi-Fi, system
- * information, the text console and restart. It draws straight to /dev/fb0 and
+ * information, updates, the text console and restart. It draws straight to /dev/fb0 and
  * reads touches from an input device; it needs no library but libc.
  *
  *   clock-ui [input device]      default /dev/input/event0
@@ -210,7 +210,7 @@ static void light_set(int percent)
 static struct { pid_t pid; int fd, len, code; char out[65536]; } job = { .fd = -1 };
 
 /* Lines a and b, if any, go to the command's input: arguments would show in ps. */
-static int job_start(const char *path, const char *a, const char *b)
+static int job_start(const char *path, const char *arg, const char *a, const char *b)
 {
 	int in[2], out[2];
 
@@ -227,7 +227,7 @@ static int job_start(const char *path, const char *a, const char *b)
 		dup2(in[0], 0);
 		dup2(out[1], 1);
 		dup2(out[1], 2);
-		execl(path, path, (char *)NULL);
+		execl(path, path, arg, (char *)NULL);	/* arg may be NULL */
 		_exit(127);
 	}
 	setpgid(job.pid, job.pid);
@@ -401,11 +401,37 @@ static void fan(int x, int y, int on, uint32_t colour)
 		}
 }
 
+/* ---- updates ---- */
+
+static enum { CHECKING, NEWEST, AVAILABLE, INSTALLING, UPDATE_FAILED } update;
+static int build, next_build;
+static char update_text[80];
+
+/* The system looks for updates now and then, and leaves the answer here. */
+static int update_waiting(void)
+{
+	char s[64];
+
+	return read_line("/run/update", s, sizeof(s)) && !strncmp(s, "new ", 4);
+}
+
+/* The last line so far, for the progress of an update. */
+static void last_line(char *to, int size)
+{
+	int end = job.len, start;
+
+	while (end > 0 && job.out[end - 1] == '\n')
+		end--;
+	for (start = end; start > 0 && job.out[start - 1] != '\n'; start--)
+		;
+	snprintf(to, size, "%.*s", end - start, job.out + start);
+}
+
 /* ---- screens ---- */
 
-enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, RESTART, CONSOLE };
+enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, RESTART, CONSOLE };
 enum action { NONE, GO_HOME, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
-	      SLIDER, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
+	      GO_UPDATE, INSTALL, SLIDER, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
 	      PICK = 0x100, KEY = 0x200 };
 
 struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
@@ -422,7 +448,7 @@ static int over;			/* and whether it is still on it */
 
 static void button(int x, int y, int w, int h, const char *label, int act)
 {
-	int red = act == DO_RESTART, blue = act == CONNECT;
+	int red = act == DO_RESTART, blue = act == CONNECT || act == INSTALL;
 	struct button *b = &buttons[n_buttons++];
 
 	*b = (struct button){ x, y, w, h, "", act, red ? RED : blue ? 0x2f6fc4 : CARD,
@@ -488,7 +514,18 @@ static void layout(void)
 		}
 		break;
 	case INFO:
-		button(290, 372, 220, 80, "Back", GO_HOME);
+		button(170, 376, 220, 80, "Back", GO_HOME);
+		button(410, 376, 220, 80, "Update", GO_UPDATE);
+		break;
+	case UPDATE:
+		if (update == INSTALLING)
+			break;			/* no way back: the kernel is replaced */
+		if (update == AVAILABLE) {
+			button(90, 320, 290, 100, "Not now", GO_INFO);
+			button(420, 320, 290, 100, "Install", INSTALL);
+		} else {
+			button(255, 320, 290, 100, "Back", GO_INFO);
+		}
 		break;
 	case RESTART:
 		button(90, 300, 290, 110, "Cancel", GO_HOME);
@@ -634,7 +671,7 @@ static void draw_info(void)
 		snprintf(wifi, sizeof(wifi), "connected, %d dBm", dbm);
 
 	centred(&mid, W / 2, 52, "System", WHITE);
-	line(0, "Kernel", "Linux %s, %s", u.release, u.machine);
+	line(0, "System", "build %d, Linux %s", build, u.release);
 	line(1, "Processor", "%ld of 4 cores, load %.2f",
 	     sysconf(_SC_NPROCESSORS_ONLN), si.loads[0] / 65536.0);
 	line(2, "Memory", "%ld of %ld MB free", avail / 1024, total / 1024);
@@ -642,6 +679,28 @@ static void draw_info(void)
 	line(4, "USB", "%s", usb);
 	line(5, "Wi-Fi", "%s", wifi);
 	line(6, "Brightness", light_max > 0 ? "%d%%" : "%d%% (picture only)", level);
+}
+
+static void draw_update(void)
+{
+	char s[80];
+
+	centred(&mid, W / 2, 110, update == AVAILABLE ? "An update is available" :
+		update == NEWEST ? "The clock is up to date" : update == INSTALLING ? "Updating" :
+		update == CHECKING ? "Looking for updates" : "The update did not work", WHITE);
+	if (update == AVAILABLE) {
+		snprintf(s, sizeof(s), "Build %d is ready. This is build %d.", next_build, build);
+		centred(&small, W / 2, 170, s, GREY);
+		centred(&small, W / 2, 208, "The clock starts again and keeps its Wi-Fi login.", GREY);
+		centred(&small, W / 2, 246, "Programs that you installed are lost.", GREY);
+	} else if (update == NEWEST) {
+		snprintf(s, sizeof(s), "This is build %d.", build);
+		centred(&small, W / 2, 170, s, GREY);
+	} else {
+		centred(&small, W / 2, 180, update_text, GREY);
+	}
+	if (update == INSTALLING)
+		centred(&small, W / 2, 330, "Please leave the clock on.", GREY);
 }
 
 static void draw(int all)
@@ -694,6 +753,9 @@ static void draw(int all)
 	case INFO:
 		draw_info();
 		break;
+	case UPDATE:
+		draw_update();
+		break;
 	case RESTART:
 		centred(&mid, W / 2, 130, "Restart the clock?", WHITE);
 		centred(&small, W / 2, 190, "Linux runs from memory, so Android starts again.", GREY);
@@ -708,6 +770,8 @@ static void draw(int all)
 			box(b->x, b->y, b->w, b->h, now == KEYS ? 14 : 22, b == held && over ? b->down : b->col);
 			centred(&small, b->x + b->w / 2, b->y + b->h / 2 + 9, b->label, WHITE);
 		}
+	if ((now == HOME || now == INFO) && update_waiting())	/* a dot on Info, then on Update */
+		box(now == HOME ? 446 : 602, now == HOME ? 354 : 386, 14, 14, 7, ACCENT);
 	flush(all);
 }
 
@@ -719,7 +783,7 @@ static void text_mode(int on)
 
 static void search(void)
 {
-	job_start("/wifi-scan", NULL, NULL);
+	job_start("/wifi-scan", NULL, NULL, NULL);
 }
 
 static void connect_to(void)
@@ -728,7 +792,7 @@ static void connect_to(void)
 	now = JOIN;
 	result = 0;
 	message[0][0] = message[1][0] = 0;
-	if (job_start("/wifi-connect", chosen.ssid, password)) {
+	if (job_start("/wifi-connect", NULL, chosen.ssid, password)) {
 		result = -1;
 		strcpy(message[0], "could not start the connection");
 	}
@@ -745,6 +809,14 @@ static void job_done(void)
 				snprintf(message[n++], sizeof(message[0]), "%s", l);
 		if (result > 0)
 			wipe(password, sizeof(password));
+	} else if (now == UPDATE) {
+		last_line(update_text, sizeof(update_text));
+		if (update == CHECKING && !job.code && sscanf(update_text, "new %d", &next_build) == 1)
+			update = AVAILABLE;
+		else if (update == CHECKING && !job.code)
+			update = NEWEST;
+		else
+			update = UPDATE_FAILED;
 	} else if (now == WIFI) {
 		scanned = job.code ? -1 : 1;
 		if (!job.code)
@@ -806,7 +878,22 @@ static void act(int a)
 	case ERASE: if (n) password[n - 1] = 0; break;
 	case CONNECT: connect_to(); break;
 	case RETRY: if (chosen.locked) now = KEYS; else connect_to(); break;
-	case GO_INFO: now = INFO; break;
+	case GO_INFO:
+		job_stop();
+		now = INFO;
+		break;
+	case GO_UPDATE:
+		job_stop();
+		now = UPDATE;
+		update = CHECKING;
+		update_text[0] = 0;
+		job_start("/clock-update", "check", NULL, NULL);
+		break;
+	case INSTALL:
+		if (!job_start("/clock-update", "install", NULL, NULL))
+			update = INSTALLING;
+		update_text[0] = 0;
+		break;
 	case GO_RESTART: now = RESTART; break;
 	case GO_CONSOLE: now = CONSOLE; text_mode(1); break;
 	case DO_RESTART: sync(); reboot(RB_AUTOBOOT); break;
@@ -859,6 +946,7 @@ int main(int argc, char **argv)
 	struct fb_var_screeninfo v;
 	struct fb_fix_screeninfo fix;
 	int in = -1, fd, x = 0, y = 0, down = 0, was = 0;
+	char s[32];
 
 	tty = open("/dev/tty0", O_RDWR);
 	if (argc > 1 && !strcmp(argv[1], "--text"))
@@ -883,6 +971,8 @@ int main(int argc, char **argv)
 	signal(SIGINT, quit);
 	signal(SIGPIPE, SIG_IGN);
 	light_init();
+	if (read_line("/version", s, sizeof(s)))
+		build = atoi(s);
 	text_mode(0);
 	draw(1);
 
@@ -899,9 +989,15 @@ int main(int argc, char **argv)
 		/* Leave results for later while a finger is down: the buttons would move. */
 		p[1] = (struct pollfd){ .fd = held ? -1 : job.fd, .events = POLLIN };
 		n = poll(p, 2, 1001 - ts.tv_nsec / 1000000);	/* to the next second */
-		if (n > 0 && p[1].revents && job_read()) {
-			job_done();
-			draw(0);
+		if (n > 0 && p[1].revents) {
+			int done = job_read();
+
+			if (done)
+				job_done();
+			else if (now == UPDATE && update == INSTALLING)
+				last_line(update_text, sizeof(update_text));
+			if (done || now == UPDATE)
+				draw(0);
 		}
 		if (n <= 0) {
 			/* The chip needs some seconds after the start: ask again. */

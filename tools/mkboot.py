@@ -52,19 +52,23 @@ FIRMWARE = {
 }
 
 
-def overlay(ui=None, wifi=None, firmware=None, timezone="UTC0"):
-    """Our own files, unpacked over Alpine's."""
+def system(kernel_dir):
+    """Our own files, unpacked over Alpine's: the same for every clock."""
     c = Cpio()
     c.add("dev", stat.S_IFDIR | 0o755)
     c.add("dev/console", stat.S_IFCHR | 0o600, dev=(5, 1))
-    c.add("init", stat.S_IFREG | 0o755, read(ROOT, "rootfs", "init").replace(b"\r\n", b"\n"))
-    for name in ("wifi-scan", "wifi-connect"):
+    for name in ("init", "wifi-scan", "wifi-connect", "clock-update"):
         c.add(name, stat.S_IFREG | 0o755, read(ROOT, "rootfs", name).replace(b"\r\n", b"\n"))
+    for name in ("clock-ui", "clock-wifi"):
+        c.add(name, stat.S_IFREG | 0o755, read(kernel_dir, name))
+    c.add("version", stat.S_IFREG | 0o644, read(kernel_dir, "version"))
+    return c.finish()
+
+
+def personal(firmware=None, timezone="UTC0"):
+    """What belongs to one clock."""
+    c = Cpio()
     c.add("timezone", stat.S_IFREG | 0o644, timezone.encode() + b"\n")
-    if ui:
-        c.add("clock-ui", stat.S_IFREG | 0o755, ui)
-    if wifi:
-        c.add("clock-wifi", stat.S_IFREG | 0o755, wifi)
     if firmware:
         made = set()
         for name, file in FIRMWARE.items():
@@ -77,11 +81,10 @@ def overlay(ui=None, wifi=None, firmware=None, timezone="UTC0"):
     return c.finish()
 
 
-def build_blob(shim, image, rootfs, tree, cmdline, **files):
+def build_blob(shim, image, initrd, tree, cmdline):
     if image[0x38:0x3C] != b"ARM\x64":
         raise SystemExit("not an arm64 Linux Image")
     image_size, = struct.unpack_from("<Q", image, 16)       # includes .bss
-    initrd = rootfs + overlay(**files)
     initrd_at = align(KERNEL + max(image_size, len(image)), 0x200000)
     dtb_at = align(initrd_at + len(initrd), 0x200000)
 
@@ -135,12 +138,11 @@ def main():
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
+    initrd = (read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio") +
+              system(a.kernel_dir) + personal(a.firmware, a.timezone))
     blob, layout = build_blob(
-        read(ROOT, "out", "shim.bin"), read(a.kernel_dir, "Image"),
-        read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio"), fdt.parse(read(a.kernel_dir, a.dtb)),
-        f"{CMDLINE} {a.append}".strip(),
-        ui=read(a.kernel_dir, "clock-ui"),
-        wifi=read(a.kernel_dir, "clock-wifi"), firmware=a.firmware, timezone=a.timezone)
+        read(ROOT, "out", "shim.bin"), read(a.kernel_dir, "Image"), initrd,
+        fdt.parse(read(a.kernel_dir, a.dtb)), f"{CMDLINE} {a.append}".strip())
     img = boot_image(gzip.compress(blob, 9, mtime=0), read(a.stock))
     with open(a.out, "wb") as f:
         f.write(img)
