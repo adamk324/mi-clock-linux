@@ -57,9 +57,9 @@ def system(kernel_dir):
     c = Cpio()
     c.add("dev", stat.S_IFDIR | 0o755)
     c.add("dev/console", stat.S_IFCHR | 0o600, dev=(5, 1))
-    for name in ("init", "wifi-scan", "wifi-connect", "clock-update", "clock-disk", "clock-sound", "clock-bluetooth", "packages", "packages-disk"):
+    for name in ("init", "wifi-scan", "wifi-connect", "clock-update", "clock-disk", "clock-sound", "clock-bluetooth", "clock-desktop", "packages", "packages-disk"):
         c.add(name, stat.S_IFREG | 0o755, read(ROOT, "rootfs", name).replace(b"\r\n", b"\n"))
-    for name in ("clock-ui", "clock-wifi", "clock-bt", "clock-boot"):
+    for name in ("clock-ui", "clock-pad", "clock-wifi", "clock-bt", "clock-boot"):
         c.add(name, stat.S_IFREG | 0o755, read(kernel_dir, name))
     c.add("version", stat.S_IFREG | 0o644, read(kernel_dir, "version"))
     return c.finish()

@@ -280,6 +280,8 @@ static void light_save(void)
 static struct { pid_t pid; int fd, len, code; char out[65536]; } job = { .fd = -1 };
 
 /* Lines a and b, if any, go to the command's input: arguments would show in ps. */
+static const char *job_what;		/* a second argument for the next job */
+
 static int job_start(const char *path, const char *arg, const char *a, const char *b)
 {
 	int in[2], out[2];
@@ -297,9 +299,10 @@ static int job_start(const char *path, const char *arg, const char *a, const cha
 		dup2(in[0], 0);
 		dup2(out[1], 1);
 		dup2(out[1], 2);
-		execl(path, path, arg, (char *)NULL);	/* arg may be NULL */
+		execl(path, path, arg, job_what, (char *)NULL);	/* both may be NULL */
 		_exit(127);
 	}
+	job_what = NULL;
 	setpgid(job.pid, job.pid);
 	close(in[0]);
 	close(out[1]);
@@ -619,11 +622,11 @@ static void bt_read(void)
 
 /* ---- screens ---- */
 
-enum screen { HOME, MENU, FACES, SONG, BLUETOOTH, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
-enum action { NONE, GO_HOME, GO_MENU, GO_FACES, GO_BLUETOOTH, GO_SONG, BT_SWITCH, BT_PAIR,
+enum screen { HOME, MENU, FACES, SONG, BLUETOOTH, DESKTOP, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
+enum action { NONE, GO_HOME, GO_MENU, GO_FACES, GO_BLUETOOTH, GO_DESKTOP, GO_SONG, BT_SWITCH, BT_PAIR,
 	      BT_YES, BT_NO, PREVIOUS, PLAY, NEXT, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
 	      GO_UPDATE, INSTALL, GO_SETUP, CONTINUE, ERASE_ANDROID, SLIDER, VOLUME, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
-	      SET_FACE = 0x80, PICK = 0x100, KEY = 0x200 };
+	      OPEN_DESKTOP = 0x60, SET_FACE = 0x80, PICK = 0x100, KEY = 0x200 };
 
 struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
 
@@ -633,6 +636,14 @@ struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
 
 static enum screen now = HOME;
 static time_t menu_until;		/* the menu closes by itself */
+
+/* Desktops: programs in windows. /clock-desktop knows them, and runs them. */
+#define DESKTOPS 5
+static struct { char id[32], name[40]; int there; } desks[DESKTOPS];
+static int n_desks, desk;		/* desk: the one being installed or running */
+static enum { LISTING, CHOOSING, ADDING, RUNNING } desk_state;
+static char desk_text[100];
+
 static time_t quiet_since;		/* no music since then */
 static int song_seen;			/* the song's screen has opened for this music */
 
@@ -847,14 +858,21 @@ static void layout(void)
 			button(590, 0, 110, 110, "", GO_SONG);
 		break;
 	case MENU:
-		button(12, 10, 300, 61, "Clock face", GO_FACES);
-		button(12, 76, 300, 61, "Settings", GO_LIGHTS);
-		button(12, 142, 300, 61, "Wi-Fi", GO_WIFI);
-		button(12, 208, 300, 61, "Bluetooth", GO_BLUETOOTH);
-		button(12, 274, 300, 61, "Info", GO_INFO);
-		button(12, 340, 300, 61, "Console", GO_CONSOLE);
-		button(12, 406, 300, 61, "Restart", GO_RESTART);
+		button(12, 8, 300, 54, "Clock face", GO_FACES);
+		button(12, 66, 300, 54, "Settings", GO_LIGHTS);
+		button(12, 124, 300, 54, "Wi-Fi", GO_WIFI);
+		button(12, 182, 300, 54, "Bluetooth", GO_BLUETOOTH);
+		button(12, 240, 300, 54, "Desktop", GO_DESKTOP);
+		button(12, 298, 300, 54, "Info", GO_INFO);
+		button(12, 356, 300, 54, "Console", GO_CONSOLE);
+		button(12, 414, 300, 54, "Restart", GO_RESTART);
 		button(340, 0, 460, 480, "", GO_HOME);	/* beside it: close */
+		break;
+	case DESKTOP:
+		for (int i = 0; desk_state == CHOOSING && i < n_desks; i++)
+			button(40, 72 + i * 62, 720, 56, "", OPEN_DESKTOP + i);
+		if (desk_state != ADDING)
+			button(300, 404, 200, 66, "Back", GO_HOME);
 		break;
 	case SONG:
 		button(0, 0, 200, 110, "", GO_HOME);
@@ -1174,6 +1192,28 @@ static void draw_song_buttons(void)
 	box(530, 407, 6, 34, 2, WHITE);
 }
 
+static void draw_desktop(void)
+{
+	centred(&mid, W / 2, 48, "Desktop", WHITE);
+	if (desk_state == ADDING) {
+		centred(&small, W / 2, 170, fit(&small, desk_text, 720), WHITE);
+		centred(&small, W / 2, 230, "This can take 10 minutes. Please leave the clock on.", GREY);
+		return;
+	}
+	if (desk_state == LISTING)
+		return;
+	for (int i = 0; i < n_desks; i++) {
+		const char *s = desks[i].there ? "Open" : "Install";
+		const struct button *b = &buttons[i];
+
+		box(b->x, b->y, b->w, b->h, 16, b == held && over ? PRESSED : CARD);
+		text(&small, b->x + 24, b->y + 37, fit(&small, desks[i].name, 500), WHITE);
+		text(&small, b->x + b->w - 24 - width(&small, s), b->y + 37, s, desks[i].there ? ACCENT : GREY);
+	}
+	if (desk_text[0])
+		centred(&small, W / 2, 396, fit(&small, desk_text, 760), GREY);
+}
+
 static void draw_bluetooth(void)
 {
 	char s[200];
@@ -1270,7 +1310,7 @@ static void draw(int all)
 	char s[64];
 	int dbm;
 
-	if (now == CONSOLE)
+	if (now == CONSOLE || (now == DESKTOP && desk_state == RUNNING))
 		return;
 	if (now == MENU && time(NULL) > menu_until)
 		now = HOME;
@@ -1317,6 +1357,9 @@ static void draw(int all)
 		break;
 	case BLUETOOTH:
 		draw_bluetooth();
+		break;
+	case DESKTOP:
+		draw_desktop();
 		break;
 	case LIGHTS: {
 		snprintf(s, sizeof(s), "Brightness %d%%", level);
@@ -1369,7 +1412,7 @@ static void draw(int all)
 	/* An update: a dot on the menu icon, then on Info, then on Update */
 	if (((now == HOME && face != NIGHT) || now == MENU || now == INFO) && update_waiting())
 		box(now == HOME ? 82 : now == MENU ? 278 : can_install() ? 482 : 602,
-		    now == HOME ? 30 : now == MENU ? 297 : 386, 14, 14, 7, ACCENT);
+		    now == HOME ? 30 : now == MENU ? 318 : 386, 14, 14, 7, ACCENT);
 	if (time(NULL) < volume_until && now != LIGHTS)
 		draw_volume();
 	if (dark && light_max <= 0)	/* no light to turn off */
@@ -1419,6 +1462,26 @@ static void job_done(void)
 			update = NEWEST;
 		else
 			update = UPDATE_FAILED;
+	} else if (now == DESKTOP && desk_state == LISTING) {
+		n_desks = 0;
+		for (char *l = strtok(job.out, "\n"); l && n_desks < DESKTOPS; l = strtok(NULL, "\n")) {
+			char there[16];
+
+			if (sscanf(l, "%31[^|]|%15[^|]|%39[^\n]", desks[n_desks].id, there, desks[n_desks].name) == 3)
+				desks[n_desks++].there = !strcmp(there, "installed");
+		}
+		desk_state = CHOOSING;
+	} else if (now == DESKTOP && desk_state == ADDING) {
+		last_line(desk_text, sizeof(desk_text));
+		desk_state = LISTING;
+		job_start("/clock-desktop", "list", NULL, NULL);
+	} else if (now == DESKTOP && desk_state == RUNNING) {
+		last_line(desk_text, sizeof(desk_text));
+		desk_state = CHOOSING;
+		if (!job.code)			/* somebody chose "Back to the clock" */
+			now = HOME;
+		text_mode(0);
+		draw(1);
 	} else if (now == SETUP && setup == SETTING_UP) {
 		last_line(setup_text, sizeof(setup_text));
 		setup = job.code ? SETUP_FAILED : SET_UP;
@@ -1461,6 +1524,17 @@ static void act(int a)
 		}
 		return;
 	}
+	if (a >= OPEN_DESKTOP && a < SET_FACE) {
+		desk = a - OPEN_DESKTOP;
+		if (desk >= n_desks)
+			return;
+		snprintf(desk_text, sizeof(desk_text), desks[desk].there ? "Starting %s..." : "Getting %s...", desks[desk].name);
+		draw(0);
+		job_what = desks[desk].id;
+		if (!job_start("/clock-desktop", desks[desk].there ? "run" : "install", NULL, NULL))
+			desk_state = desks[desk].there ? RUNNING : ADDING;
+		return;
+	}
 	if (a >= SET_FACE) {
 		face_set(a - SET_FACE);
 		now = HOME;
@@ -1473,6 +1547,13 @@ static void act(int a)
 		break;
 	case GO_FACES: now = FACES; break;
 	case GO_SONG: now = SONG; break;
+	case GO_DESKTOP:
+		job_stop();
+		now = DESKTOP;
+		desk_state = LISTING;
+		desk_text[0] = 0;
+		job_start("/clock-desktop", "list", NULL, NULL);
+		break;
 	case GO_BLUETOOTH:
 		unlink("/run/bluetooth.message");
 		now = BLUETOOTH;
@@ -1559,6 +1640,8 @@ static void finger(int what, int x, int y)
 		waking = what != -1;
 		return;
 	}
+	if (now == DESKTOP && desk_state == RUNNING)
+		return;
 	if (now == CONSOLE) {		/* any tap comes back */
 		if (what == 1)
 			leaving = 1;
@@ -1717,7 +1800,9 @@ int main(int argc, char **argv)
 				last_line(update_text, sizeof(update_text));
 			else if (now == SETUP && setup == SETTING_UP)
 				last_line(setup_text, sizeof(setup_text));
-			if (done || now == UPDATE || now == SETUP)
+			else if (now == DESKTOP && desk_state == ADDING)
+				last_line(desk_text, sizeof(desk_text));
+			if (done || now == UPDATE || now == SETUP || now == DESKTOP)
 				draw(0);
 		}
 		if (n <= 0) {

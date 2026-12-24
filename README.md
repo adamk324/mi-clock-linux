@@ -43,6 +43,14 @@ code on both screens. Music opens a page with the song, artist, app and phone, a
 to pause and skip. The chip announces Secure Connections, but no data gets through with it,
 so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
 
+**Desktop:** **Desktop** in the menu opens LXQt, or installs it first (670 MB). JWM, IceWM and
+Xfce are offered as well, and a file in `/etc/clock/desktops` adds others (see
+`rootfs/clock-desktop`). The screen works as a touchpad: slide, tap to click, hold and slide
+to drag, hold or tap with two fingers for a right click, two fingers to scroll. A tap with
+three fingers shows the keyboard. The clock button on the panel goes back to the clock.
+X draws with the processor; the display chip itself mixes in the see-through keyboard,
+which `ui/clock-pad.c` draws on a layer of its own.
+
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
 and your firmware in `recovery` (both volume buttons at power-on). With

@@ -1,0 +1,213 @@
+#!/bin/sh
+# Desktops: programs in windows, in place of the clock face.
+#   clock-desktop list            one line each: id|installed or available|name
+#   clock-desktop install <id>
+#   clock-desktop run <id>        shows it until it ends or somebody stops it
+#   clock-desktop stop            back to the clock
+#   clock-desktop keyboard        shows or hides the keyboard on the screen
+#   clock-desktop remove <id>
+#
+# More desktops: a file /etc/clock/desktops/<id> with three lines,
+#   name=...   packages="..."   command="..."
+run=/run/desktop; own=/etc/clock/desktops
+common="xorg-server xf86-video-fbdev xf86-input-evdev xinit xset font-dejavu"
+fail() { echo "$1"; exit 1; }
+
+about() {	# sets name, packages, command, test (a program that is there once it is installed)
+	name=; packages=; command=
+	case $1 in
+	lxqt)	name=LXQt; command=startlxqt
+		packages="lxqt-desktop openbox breeze-icons" ;;
+	jwm)	name="JWM (tiny)"; command=jwm; packages="jwm xterm pcmanfm mousepad adwaita-icon-theme" ;;
+	icewm)	name="IceWM (light)"; command=icewm-session; packages="icewm xterm pcmanfm mousepad adwaita-icon-theme" ;;
+	xfce)	name="Xfce (large)"; command=startxfce4; packages="xfce4 xfce4-terminal mousepad adwaita-icon-theme" ;;
+	*)	case $1 in *[!a-z0-9_-]*|"") return 1 ;; esac
+		[ -r "$own/$1" ] || return 1; . "$own/$1" ;;
+	esac
+	[ -n "$name" ] && [ -n "$command" ]
+}
+ready() { command -v "${command%% *}" > /dev/null && command -v Xorg > /dev/null; }
+
+button() {	# file, name, icon, command: a button for the desktop's panel and menu
+	mkdir -p /usr/share/applications
+	printf '[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\nCategories=System;\nTerminal=false\n' \
+		"$2" "$3" "$4" > "/usr/share/applications/$1.desktop"
+}
+
+settings() {	# only once, so that changes made on the desktop stay
+	button clock-back "Back to the clock" clock "/clock-desktop stop"
+	button clock-keyboard "Keyboard" input-keyboard "/clock-desktop keyboard"
+	c=/root/.config
+	[ ! -e $c/clock-desktop ] || return 0
+	mkdir -p $c/lxqt $c/openbox $c/pcmanfm-qt/lxqt $c/qterminal.org; touch $c/clock-desktop
+	cat > $c/lxqt/lxqt.conf <<-'X'
+		[General]
+		icon_theme=breeze-dark
+		theme=dark
+		single_click_activate=false
+		[Qt]
+		font="DejaVu Sans,11,-1,5,50,0,0,0,0,0"
+		style=Fusion
+	X
+	cat > $c/lxqt/session.conf <<-'X'
+		[General]
+		window_manager=openbox
+		leave_confirmation=false
+		[Environment]
+		GTK_OVERLAY_SCROLLING=0
+	X
+	cat > $c/lxqt/panel.conf <<-'X'
+		panels=panel1
+		[panel1]
+		plugins=mainmenu, quicklaunch, taskbar, tray, worldclock
+		position=Bottom
+		desktop=0
+		panelSize=44
+		iconSize=32
+		lineCount=1
+		width=100
+		width-percent=true
+		alignment=-1
+		reserve-space=true
+		hidable=false
+		[mainmenu]
+		type=mainmenu
+		alignment=Left
+		showText=false
+		[quicklaunch]
+		type=quicklaunch
+		alignment=Left
+		apps\1\desktop=/usr/share/applications/clock-back.desktop
+		apps\2\desktop=/usr/share/applications/clock-keyboard.desktop
+		apps\3\desktop=/usr/share/applications/pcmanfm-qt.desktop
+		apps\4\desktop=/usr/share/applications/qterminal.desktop
+		apps\size=4
+		[taskbar]
+		type=taskbar
+		alignment=Left
+		buttonWidth=150
+		[tray]
+		type=tray
+		alignment=Right
+		[worldclock]
+		type=worldclock
+		alignment=Right
+		formatType=custom
+		customFormat="HH:mm"
+	X
+	# What a clock has no use for
+	mkdir -p $c/autostart
+	for p in lxqt-powermanagement lxqt-xscreensaver-autostart xscreensaver nm-tray nm-applet lxqt-xdg-screensaver; do
+		printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$p" > "$c/autostart/$p.desktop"
+	done
+	cat > $c/pcmanfm-qt/lxqt/settings.conf <<-'X'
+		[Desktop]
+		BgColor=#1c2733
+		FgColor=#ffffff
+		WallpaperMode=none
+		DesktopIconSize=48
+		[System]
+		Terminal=qterminal
+	X
+}
+
+xorg() {	# settings for X: this screen is mounted sideways, and there is no udev to find devices
+	. $run/names
+	cat > $run/xorg.conf <<-X
+		Section "ServerFlags"
+			Option "AutoAddDevices" "false"
+			Option "AutoEnableDevices" "false"
+			Option "DontVTSwitch" "true"
+			Option "BlankTime" "0"
+			Option "StandbyTime" "0"
+			Option "OffTime" "0"
+		EndSection
+		Section "Device"
+			Identifier "screen"
+			Driver "fbdev"
+			Option "fbdev" "/dev/fb0"
+			Option "Rotate" "${ROTATE:-CCW}"
+		EndSection
+		Section "Screen"
+			Identifier "screen"
+			Device "screen"
+			DefaultDepth 24
+		EndSection
+		Section "InputDevice"
+			Identifier "pointer"
+			Driver "evdev"
+			Option "Device" "$pointer"
+			Option "AccelerationProfile" "-1"
+		EndSection
+		Section "InputDevice"
+			Identifier "keyboard"
+			Driver "evdev"
+			Option "Device" "$keyboard"
+			Option "XkbLayout" "us"
+		EndSection
+		Section "ServerLayout"
+			Identifier "clock"
+			Screen "screen"
+			InputDevice "pointer" "CorePointer"
+			InputDevice "keyboard" "CoreKeyboard"
+		EndSection
+	X
+}
+
+case $1 in
+list)
+	for d in lxqt $(ls $own 2>/dev/null) jwm icewm xfce; do
+		about "$d" || continue
+		if ready; then echo "$d|installed|$name"; else echo "$d|available|$name"; fi
+	done
+	;;
+install)
+	about "$2" || fail "There is no desktop \"$2\""
+	echo "Reading the package list"; apk update > $run.log 2>&1 || fail "No connection to the package server"
+	# shellcheck disable=SC2086
+	apk add $common $packages 2>&1 | tee -a $run.log | grep --line-buffered '^([0-9]*/' | sed -u 's/(\([0-9]*\)\/\([0-9]*\)).*/Installing, \1 of \2/'
+	ready || fail "The installation failed: $(tail -n 1 $run.log)"
+	echo "$name is installed"
+	;;
+remove)
+	about "$2" || fail "There is no desktop \"$2\""
+	# shellcheck disable=SC2086
+	apk del $packages > $run.log 2>&1 || fail "$(tail -n 1 $run.log)"
+	echo "$name is removed"
+	;;
+run)
+	about "$2" || fail "There is no desktop \"$2\""
+	ready || fail "$name is not installed"
+	[ ! -e $run/on ] || fail "A desktop is running already"
+	rm -rf $run; mkdir -p -m 700 $run $run/user; touch $run/on
+	settings
+	/clock-pad /dev/input/event0 > $run/pad.log 2>&1 & pad=$!
+	i=0; until [ -s $run/devices ] || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
+	[ -s $run/devices ] || { rm -f $run/on; fail "The touch screen did not start: $(tail -n 1 $run/pad.log)"; }
+	sed 's/ /=/' $run/devices > $run/names; xorg
+	echo "Starting $name"; began=$(cut -d. -f1 /proc/uptime)
+	cat > $run/session <<-X
+		#!/bin/sh
+		export XDG_RUNTIME_DIR=$run/user XDG_CONFIG_HOME=/root/.config HOME=/root LANG=C.UTF-8 SHELL=/bin/sh
+		export QT_QPA_PLATFORMTHEME=lxqt QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
+		xset s off -dpms
+		exec dbus-run-session -- $command
+	X
+	chmod +x $run/session
+	cd /root && xinit $run/session -- /usr/bin/Xorg :0 vt1 -keeptty -novtswitch -sharevts -nolisten tcp \
+		-config $run/xorg.conf -logfile $run/xorg.log > $run/session.log 2>&1
+	kill $pad 2>/dev/null; wait $pad 2>/dev/null
+	stopped=; [ ! -e $run/stopped ] || stopped=1
+	cp $run/xorg.log $run/session.log /tmp/ 2>/dev/null; rm -rf $run
+	# Logging out is fine; ending at once is not
+	[ -n "$stopped" ] || [ $(($(cut -d. -f1 /proc/uptime) - began)) -gt 10 ] || fail "$name did not start"
+	;;
+stop)
+	[ -e $run/on ] || exit 0
+	touch $run/stopped; pkill -x Xorg
+	;;
+keyboard)
+	if [ -e $run/keyboard ]; then rm -f $run/keyboard; else touch $run/keyboard; fi
+	;;
+*)	sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

@@ -238,7 +238,15 @@ if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 			printf 'app Spotify\nstatus playing\ntitle Árvíztűrő tükörfúrógép\nartist Příliš žluťoučký kůň\nalbum Zażółć gęślą jaźń (Deluxe Edition) – a rather long name for an album, longer than fits\nposition 61000\nlength 215000\nread %s\n' "$(date +%s)" > $r/now ;;
 		esac
 	X
-	chmod +x /wifi-scan /wifi-connect /clock-update /clock-disk /clock-sound /clock-bluetooth; echo "new 99" > /run/update; echo possible > /run/disk
+	cat > /clock-desktop <<-'X'
+		#!/bin/sh
+		case $1 in
+		list)	printf 'lxqt|installed|LXQt\nxfce|%s|Xfce (large)\n' "$([ -e /tmp/x ] && echo installed || echo available)" ;;
+		install) for i in 1 2 3 4; do echo "Installing, $i of 4"; sleep 1.5; done; touch /tmp/x; echo "Xfce (large) is installed" ;;
+		run)	sleep 5; [ "$2" = lxqt ] || { echo "$2 did not start"; exit 1; } ;;
+		esac
+	X
+	chmod +x /wifi-scan /wifi-connect /clock-update /clock-disk /clock-sound /clock-bluetooth /clock-desktop; echo "new 99" > /run/update; echo possible > /run/disk
 	event() {	# type, code, value: a struct input_event with time 0
 		z='\0\0\0\0\0\0\0\0'
 		printf "$z$z\\$(printf %o "$1")\\0\\$(printf %o $(($2 & 255)))\\$(printf %o $(($2 >> 8)))\\$(printf %o $(($3 & 255)))\\$(printf %o $(($3 >> 8)))\\0\\0"
