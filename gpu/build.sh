@@ -44,7 +44,8 @@ cc -O2 -Wall -I. ../../gpu/first.c -lvulkan -o first
 strip -o libvulkan_powervr_mesa.so build/src/imagination/vulkan/libvulkan_powervr_mesa.so
 printf '{"file_format_version":"1.0.0","ICD":{"library_path":"/root/gpu/libvulkan_powervr_mesa.so","api_version":"1.2.0"}}\n' > icd.json
 ldd libvulkan_powervr_mesa.so || true
-cc -shared -fPIC -O2 -s -Wall ../../gpu/gbm-display.c -o gbm-display.so
+mkdir -p include && ln -sfn /usr/include/libdrm include/drm	# where Alpine has the drm headers
+cc -shared -fPIC -O2 -s -Wall -Iinclude ../../gpu/gbm-display.c -o gbm-display.so
 tar -czf gpu-test.tar.gz first libvulkan_powervr_mesa.so icd.json; ls -l gpu-test.tar.gz
 
 # What /clock-desktop installs for "LXQt (GPU)"
