@@ -76,6 +76,10 @@ for old, new in (
 open(sys.argv[1], "w").write(s)
 P
 
+# For the GPU (see gpu/README.md); by leow149, GPL-2.0:
+# https://github.com/leow149/trimui-a133-mainline-port
+git apply "$here"/patches/*.patch
+
 python3 "$here/port-wifi.py" .
 
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig
