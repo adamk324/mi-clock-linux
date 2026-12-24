@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
 
 #define MAGIC 0x636c6f636b67626dull	/* a real one starts with a pointer */
 struct thing {
@@ -33,10 +34,19 @@ union gbm_bo_handle { void *ptr; int32_t s32; uint32_t u32; int64_t s64; uint64_
 static int ours(const void *p) { return p && *(const uint64_t *)p == MAGIC; }
 #define REAL(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
 
-/* The programs that the window manager starts do not need this. */
+/*
+ * The programs that the window manager starts do not need this. But they need more memory
+ * for their threads: Alpine gives a thread 128 KB, and Mesa's PowerVR driver wants more than
+ * that at once, in a thread of its OpenGL part. The C library takes the largest size that a
+ * library asks for at the start, and threads.so is there only to ask for 4 MB.
+ */
+#define THREADS "/usr/lib/clock-gpu/threads.so"
 __attribute__((constructor)) static void begin(void)
 {
-	unsetenv("LD_PRELOAD");
+	if (access(THREADS, R_OK))
+		unsetenv("LD_PRELOAD");
+	else
+		setenv("LD_PRELOAD", THREADS, 1);
 	unsetenv("LD_LIBRARY_PATH");
 }
 

@@ -71,4 +71,6 @@ memory, which the GPU's driver does not give, so labwc gets it from the display 
   window moves. OpenGL causes none.
 - Moving a 600x400 window: 52 pictures a second (the panel shows 55.6). With a full-screen
   picture as the background, `/root/background.jpg` or `.png`: 27.5. The GPU is at its limit.
+- SuperTuxKart runs on it, about 8 pictures a second in a race with simple settings. With
+  its normal textures it runs out of memory: set them to low, 256 pixels at most.
 - Not there: the panel's tray (X11 only) and icons on the background.

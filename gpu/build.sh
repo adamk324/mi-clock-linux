@@ -48,15 +48,18 @@ printf '{"file_format_version":"1.0.0","ICD":{"library_path":"/root/gpu/libvulka
 ldd libvulkan_powervr_mesa.so || true
 mkdir -p include && ln -sfn /usr/include/libdrm include/drm	# where Alpine has the drm headers
 cc -shared -fPIC -O2 -s -Wall -Iinclude ../../gpu/gbm-display.c -o gbm-display.so
+echo 'const char clock_threads[] = "4 MB for each thread";' > threads.c	# see gbm-display.c
+cc -shared -fPIC -Wl,-z,stack-size=4194304 threads.c -o threads.so
+readelf -lW threads.so | grep GNU_STACK | grep -q 0x400000
 tar -czf gpu-test.tar.gz first libvulkan_powervr_mesa.so icd.json; ls -l gpu-test.tar.gz
 
 # What /clock-desktop installs for "LXQt (GPU)"
 rm -rf clock-gpu && mkdir clock-gpu
-cp libvulkan_powervr_mesa.so gbm-display.so clock-gpu/
+cp libvulkan_powervr_mesa.so gbm-display.so threads.so clock-gpu/
 sed 's|/root/gpu|/usr/lib/clock-gpu|' icd.json > clock-gpu/icd.json
 cat > clock-gpu/README <<T
 libvulkan_powervr_mesa.so: Mesa $MESA (MIT licence, https://gitlab.freedesktop.org/mesa/mesa)
 with the patches of https://github.com/leow149/trimui-a133-mainline-port, $PORT.
-gbm-display.so: gpu/gbm-display.c of https://github.com/adamk324/mi-clock-linux (MIT licence).
+gbm-display.so, threads.so: gpu/gbm-display.c of https://github.com/adamk324/mi-clock-linux (MIT licence).
 T
 tar -czf clock-gpu.tar.gz clock-gpu; ls -l clock-gpu.tar.gz; sha256sum clock-gpu.tar.gz
