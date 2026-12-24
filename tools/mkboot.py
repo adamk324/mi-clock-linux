@@ -57,9 +57,9 @@ def system(kernel_dir):
     c = Cpio()
     c.add("dev", stat.S_IFDIR | 0o755)
     c.add("dev/console", stat.S_IFCHR | 0o600, dev=(5, 1))
-    for name in ("init", "wifi-scan", "wifi-connect", "clock-update", "clock-disk", "clock-sound", "clock-bluetooth", "clock-desktop", "clock-browser", "packages", "packages-disk"):
+    for name in ("init", "wifi-scan", "wifi-connect", "clock-update", "clock-disk", "clock-sound", "clock-bluetooth", "clock-desktop", "clock-browser", "clock-firmware", "packages", "packages-disk"):
         c.add(name, stat.S_IFREG | 0o755, read(ROOT, "rootfs", name).replace(b"\r\n", b"\n"))
-    for name in ("clock-ui", "clock-pad", "clock-remote", "clock-wifi", "clock-bt", "clock-boot"):
+    for name in ("clock-ui", "clock-pad", "clock-remote", "clock-wifi", "clock-bt", "clock-boot", "clock-super"):
         c.add(name, stat.S_IFREG | 0o755, read(kernel_dir, name))
     c.add("version", stat.S_IFREG | 0o644, read(kernel_dir, "version"))
     return c.finish()
@@ -142,9 +142,16 @@ def main():
     ap.add_argument("--timezone", default="UTC0",
                     help="POSIX time zone, for example CET-1CEST,M3.5.0,M10.5.0/3")
     ap.add_argument("--zstd", action="store_true", help="pack the system tighter, to write it to a partition")
+    ap.add_argument("--payload", help="use a finished recovery.gz or boot.gz of a release; only --stock and --out matter then")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
+    if a.payload:
+        img = boot_image(read(a.payload), read(a.stock))
+        with open(a.out, "wb") as f:
+            f.write(img)
+        print(f"{a.out}: {len(img)} bytes")
+        return
     initrd = (read(a.kernel_dir, "rootfs.cpio") + read(a.kernel_dir, "modules.cpio") +
               system(a.kernel_dir) + personal(a.firmware, a.timezone))
     if a.zstd:                  # small enough for the boot and recovery partitions

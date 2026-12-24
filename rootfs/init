@@ -168,6 +168,7 @@ if device sound; then sound & fi
 # Wi-Fi takes a few seconds, so it starts in the background.
 if device soc/consys@18070000; then
 	(
+		/clock-firmware
 		modprobe mtk_wmt_detect && /clock-wifi && echo 1 > /dev/wmtWifi && ip link set wlan0 up
 		# A login that came along with an update
 		[ ! -s /etc/clock/wpa.conf ] || /wifi-connect --saved
@@ -191,6 +192,10 @@ if word test-update; then
 	CLOCK_DTB=/sys/firmware/fdt CLOCK_CMDLINE="console=ttyAMA0 updated" /clock-update file /update.tar.gz
 fi
 
+if word test-firmware; then
+	/clock-firmware; echo "firmware: $?"
+	(cd /lib/firmware && find ROM* WIFI* WMT* data -type f -exec sha256sum {} + | sed 's/^\(.\{8\}\)[^ ]*/firmware: \1/')
+fi
 if word test-install; then /clock-disk install; echo "install: $?"; sync; reboot -f; fi
 if word test-boot-update; then /clock-update install; echo "update: $?"; fi
 if word test-report; then

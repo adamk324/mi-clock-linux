@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build out/kernel/shim.bin (clock), out/shim-qemu.bin and out/kernel/clock-boot.
+# Build out/kernel/shim.bin (clock), out/shim-qemu.bin out/kernel/clock-boot and clock-super.
 #   CC=<arm64 Linux compiler> OBJCOPY=<objcopy> boot/build.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,4 +13,5 @@ for v in "" -qemu; do
   rm "out/shim$v.o"
 done
 $cc -std=gnu11 -O2 -Wall -Wextra -Werror -static -s boot/clock-boot.c -o out/kernel/clock-boot
+$cc -std=gnu11 -O2 -Wall -Wextra -Werror -static -s boot/clock-super.c -o out/kernel/clock-super
 ls -l out/kernel/shim.bin out/shim-qemu.bin out/kernel/clock-boot

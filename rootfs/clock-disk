@@ -5,6 +5,8 @@
 #   clock-disk status               prints "installed", "possible" or "none"
 #   clock-disk open                 makes /dev/mapper/clock of the three
 #   clock-disk install              erases Android and installs Linux
+#   clock-disk peek <folder>      shows an installed Linux there, read-only; without a folder,
+#                                puts it away
 #   clock-disk write-boot <boot.gz> puts a new kernel and system into "boot"
 #
 # The partition table stays as it is. All other partitions (bootloader, secure
@@ -41,17 +43,20 @@ lock() {	# everything read-only, but for the names given
 	done
 }
 
-installed() {	# the label of an ext4 file system at the start of "super"
-	[ "$(dd if="/dev/$(basename "$(part super)")" bs=1 skip=1144 count=10 2>/dev/null)" = $label ]
-}
+label() { dd if="/dev/$(basename "$(part super)")" bs=1 skip=1144 count=10 2>/dev/null | tr -d '\0'; }
+installed() { [ "$(label)" = $label ]; }	# of an ext4 file system at the start of "super"
 
-open_disk() {
-	[ ! -e /dev/mapper/clock ] || return 0
+table() {
 	at=0
 	for n in $use; do
 		p=$(part $n); s=$(cat "$p/size"); s=$((s / 8 * 8))
 		echo "$at $s linear /dev/${p##*/} 0"; at=$((at + s))
-	done > /run/clock.table
+	done
+}
+
+open_disk() {
+	[ ! -e /dev/mapper/clock ] || return 0
+	table > /run/clock.table
 	dmsetup create clock /run/clock.table > /dev/null 2>&1 && dmsetup mknodes clock 2>/dev/null
 	[ -e /dev/mapper/clock ]
 }
@@ -77,6 +82,15 @@ status)
 open)
 	lock $use; open_disk || fail "Could not open the storage"
 	;;
+peek)
+	if [ -n "$2" ]; then
+		case $(label) in $label|clock-new) ;; *) exit 1 ;; esac
+		table > /run/peek.table; dmsetup create clock-peek -r /run/peek.table && dmsetup mknodes clock-peek
+		mount -t ext4 -o ro,noload /dev/mapper/clock-peek "$2" || { dmsetup remove clock-peek; exit 1; }
+	else
+		umount /dev/mapper/clock-peek; dmsetup remove clock-peek
+	fi
+	;;
 write-boot)
 	write_boot "$2" || fail "The new system could not be written"
 	;;
@@ -85,8 +99,7 @@ install)
 	say "Downloading the system"
 	/clock-update fetch || exit 1
 	# Boot comes first: if the power fails before the end, the clock starts Linux
-	# from memory. That public image has no Wi-Fi firmware, so to try again, start
-	# the Linux in "recovery", which has it (both volume buttons at power-on).
+	# from memory, and the installation can be tried again from there.
 	say "Writing the system"
 	write_boot /tmp/update/boot.gz || fail "Writing failed. Do not restart; try again."
 	rm -rf /tmp/update
@@ -96,6 +109,8 @@ install)
 	mke2fs -q -F -t ext4 -L clock-new -m 1 -E lazy_itable_init=0 /dev/mapper/clock > /tmp/mkfs.log 2>&1 ||
 		fail "Could not set up the storage: $(tail -n 1 /tmp/mkfs.log)"
 	mkdir -p /disk && mount -t ext4 -o noatime /dev/mapper/clock /disk || fail "Could not open the new storage"
+	# This first: with Android gone, there is no other place for it (clock-firmware).
+	mkdir -p /disk/lib && cp -a /lib/firmware /disk/lib/ && sync || fail "Copying failed"
 	say "Copying Linux"
 	mkdir -p /etc/clock
 	[ ! -s /run/wpa.conf ] || cp /run/wpa.conf /etc/clock/wpa.conf
@@ -111,5 +126,5 @@ install)
 	installed || fail "The storage did not keep the installation"
 	say "Done"
 	;;
-*)	sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 1 ;;
+*)	sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

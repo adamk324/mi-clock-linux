@@ -1,0 +1,51 @@
+#!/bin/sh
+# The Wi-Fi chip needs firmware from its maker, and this clock's own calibration and address.
+# Neither is in the public images. Fetch them once from where they are on this clock:
+# an installed (or half installed) Linux, or Android. Everything is only read.
+to=/lib/firmware
+files="ROMv2_lm_patch_1_0_hdr.bin ROMv2_lm_patch_1_1_hdr.bin WIFI_RAM_CODE_8167 WMT_SOC.cfg"
+nvram=data/nvram/APCFG/APRDEB/WIFI
+new=/tmp/firmware at=/tmp/firmware.from
+
+all_in() { for f in $files $nvram; do [ -s "$1/$f" ] || return 1; done; }
+part() { for p in /sys/class/block/*; do grep -qsx "PARTNAME=$1" "$p/uevent" && { echo "/dev/${p##*/}"; return; }; done; return 1; }
+take() {	# from a folder with all the files
+	mkdir -p "$new/${nvram%/*}" && for f in $files $nvram; do cp "$1/$f" "$new/$f" || return 1; done
+}
+
+from_linux() {
+	/clock-disk peek $at || return 1
+	all_in $at/lib/firmware && take $at/lib/firmware; ok=$?
+	/clock-disk peek; return $ok
+}
+
+from_android() {
+	super=$(part super) && nvdata=$(part nvdata) || return 1
+	for v in vendor vendor_a; do /clock-super "$super" $v > /tmp/vendor.table 2>/dev/null && break; done
+	[ -s /tmp/vendor.table ] || { echo "No Android in the storage"; return 1; }
+	dmsetup create vendor -r /tmp/vendor.table && dmsetup mknodes vendor
+	mkdir -p "$new/${nvram%/*}"; ok=1
+	if mount -t ext4 -o ro,noload /dev/mapper/vendor $at; then
+		ok=0; for f in $files; do
+			for d in firmware etc/firmware; do [ ! -s "$at/$d/$f" ] || cp "$at/$d/$f" "$new/$f"; done
+			[ -s "$new/$f" ] || { echo "Android has no $f"; ok=1; }
+		done
+		umount $at
+	fi
+	dmsetup remove vendor
+	if mount -t ext4 -o ro,noload "$nvdata" $at; then
+		cp $at/APCFG/APRDEB/WIFI "$new/$nvram" || ok=1
+		umount $at
+	else ok=1; fi
+	return $ok
+}
+
+all_in $to && exit 0
+[ -s /run/disk ] && [ "$(cat /run/disk)" != none ] || { echo "No storage to look in"; exit 1; }
+mkdir -p $at; rm -rf $new
+if from_linux; then echo "Wi-Fi firmware from the installed Linux"
+elif rm -rf $new; from_android; then echo "Wi-Fi firmware from this clock's Android"
+else echo "There is no Wi-Fi firmware on this clock"; rm -rf $new; exit 1; fi
+all_in $new || exit 1
+mkdir -p $to && cp -a $new/. $to/ && chmod 600 $to/$nvram; ok=$?; rm -rf $new
+exit $ok

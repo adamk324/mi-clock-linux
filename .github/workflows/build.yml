@@ -2,7 +2,7 @@ name: build
 on:
   push:
     branches: [main]
-    paths: ['boot/**', 'kernel/**', 'ui/**', 'wifi/**', 'rootfs/**', 'tools/*.py', '.github/workflows/build.yml']
+    paths: ['boot/**', 'kernel/**', 'ui/**', 'wifi/**', 'rootfs/**', 'tools/*.py', 'recovery/**', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -57,6 +57,8 @@ jobs:
           echo "$file" > out/kernel/rootfs.txt
           echo ${{ github.run_number }} > out/kernel/version
           python3 tools/mkupdate.py out/kernel/clock-update.tar.gz
+          mkdir -p out/recovery && cp recovery/make-recovery.* out/kernel/recovery.gz out/recovery/
+          (cd out/recovery && python3 -m zipfile -c ../kernel/mi-clock-linux-recovery.zip *)
           cd out/kernel && sha256sum -- * > SHA256SUMS
       - name: Publish
         env:

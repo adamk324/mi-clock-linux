@@ -34,6 +34,11 @@ files["boot.gz"] = gzip.compress(blob, 9, mtime=0)
 print("boot.gz:", len(files["boot.gz"]), "bytes")
 if len(files["boot.gz"]) > 16 * 2**20 - 128 * 1024:
     raise SystemExit("boot.gz does not fit into the boot partition")
+# The same for the recovery partition (recovery/): it stays in memory, whatever is installed.
+blob, _ = build_blob(read(kdir, "shim.bin"), files["Image"], packed, fdt.parse(files["clock.dtb"]),
+                     CMDLINE + " no-disk from-recovery")
+with open(os.path.join(kdir, "recovery.gz"), "wb") as f:
+    f.write(gzip.compress(blob, 9, mtime=0))
 files["SHA256SUMS"] = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in files.items()).encode()
 
 buf = io.BytesIO()

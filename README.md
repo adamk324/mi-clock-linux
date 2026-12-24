@@ -1,37 +1,102 @@
 # Linux on the Xiaomi Mi Smart Clock
 
-Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
-MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen). It can be tried
-from RAM, or installed in place of Android.
+Turns the Mi Smart Clock (X04G) into a small Linux computer that is still a good clock:
+Linux 7.4 with Alpine Linux, in place of Android.
 
-**Status (2026-12-24): installed on a real clock, and all six images below work.** Alpine Linux
-runs on all four CPU cores with 980 MiB of RAM and starts in under a second. It has
-a touch interface with four clock faces and a menu. It takes the time from the clock's own time chip, gives a
-root shell over the USB cable, and has Wi-Fi ready about two seconds after the start;
-networks are joined with an on-screen keyboard. The longest run so far is 23
-minutes.
+| | | |
+|---|---|---|
+| ![Clock face](docs/clock.png) | ![Menu](docs/menu.png) | ![Choice of desktops](docs/desktops.png) |
+| ![LXQt with a terminal](docs/lxqt.png) | ![SuperTuxKart](docs/supertuxkart.png) | ![Chromium](docs/chromium.png) |
 
-**Updates:** *Info*, then *Update* on the clock installs the newest build of GitHub
-Actions over Wi-Fi. The new kernel starts from the running one, so nothing is
-stored; the Wi-Fi login comes along. This has worked on the clock (build 19 to 20).
+All pictures are from the clock's own screen, 800x480.
 
-**Installing:** **Info**, **Install** erases Android and joins its `super`, `cache` and
-`userdata` partitions into one Linux disk of 3.4 GB. Linux goes into `boot`; updates then
-replace only that. The other partitions are locked, and the partition table stays as it
-is. This has worked on the clock (build 26): it starts Linux by itself and keeps its files
-and Wi-Fi login. Make a backup first: nothing else brings Android back.
+| Works | |
+|---|---|
+| Clock | four faces, brightness, screen off with the middle button |
+| Wi-Fi, 2.4 GHz | joined on the clock's own screen |
+| Bluetooth speaker | shows the song, the app and the phone |
+| Sound | the speaker, for every program; the microphones are off |
+| Desktop | LXQt, also with the GPU; the screen is a touchpad, with a keyboard on it |
+| Updates | over Wi-Fi, from the clock's menu |
+| GPU | OpenGL ES 3.1 on the PowerVR GE8300, experimental ([how](gpu/README.md)) |
 
-**Using it from a PC:** double-click `clock-terminal.bat` (Windows) for a root command line
-over the USB cable. `apk add htop` installs a program, `apk search`, `apk del` and
-`apk upgrade` find, remove and update them. Programs run as text in that window; there is
-no desktop yet. Close it before you use the other tools here: they share the connection.
-`tools\push.ps1 <file> <path on the clock>` copies a file and checks it.
+**Please read this first.** All of this has been tried on **one** clock. It can go wrong on yours,
+and then you need to know how to write a partition back. Installing **erases Android** and
+everything in it. There is no warranty, and this is not made or supported by Xiaomi.
 
-**Sound:** the speaker works (the microphones are left off). On the clock, `/clock-sound test`
-plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
-the volume, from 0 to 10. Other programs play through ALSA's
-default device, several at a time; the amplifier is only on while something plays.
-The volume can also be set with the clock's volume buttons and under **Settings**.
+## Install it
+
+You need a Mi Smart Clock (X04G, not the Lenovo ones), its USB cable, a Windows PC, and
+[Android's platform tools](https://developer.android.com/tools/releases/platform-tools) for
+`fastboot`. Take your time for step 1: it is your only way back.
+
+### 1. Back up the whole clock
+
+Use [MTKClient](https://github.com/bkerler/mtkclient) and this
+[backup guide](https://github.com/octathorp/x04g_tools/blob/master/howtos/BackupFlash.md), and save the
+**partitions** as single files. Our clock needed `--noreconnect` with every MTKClient command. Keep
+a second copy on another disk. Never share the backup: it has your clock's own addresses in it.
+
+### 2. Unlock the bootloader
+
+Follow [Unlocking bootloader](https://github.com/octathorp/x04g_tools/blob/master/howtos/FlashCustomImages.md).
+This erases your data in Android. Afterwards the clock shows "Orange State" when it starts. That is
+normal, and it stays.
+
+### 3. Make your recovery image
+
+Download `mi-clock-linux-recovery.zip` from the
+[latest release](https://github.com/adamk324/mi-clock-linux/releases/latest) and unpack it. Drag the backup
+of your **recovery** partition onto `make-recovery.bat`. It makes `recovery-linux.img`.
+
+Why not a finished image? The clock's bootloader wants some parts of Xiaomi's own recovery, and
+they are not ours to give away. The tool takes them from your backup, on your PC. (On Linux or a
+Mac: `python3 tools/mkboot.py --payload recovery.gz --stock recovery.bin --out recovery-linux.img`.)
+
+### 4. Write it to the clock
+
+Start the clock in fastboot mode: the same guide says how, or use `adb reboot bootloader`. Then, with
+`vbmeta.bin` from your backup:
+
+```
+fastboot --disable-verity --disable-verification flash vbmeta vbmeta.bin
+fastboot flash recovery recovery-linux.img
+```
+
+Android is still there and still starts as usual. (Our clock had the first of the two commands
+done before, by an earlier project.)
+
+### 5. Start Linux from recovery
+
+Turn the clock off. Hold **both volume buttons** while you plug it in, until you see the clock face.
+This Linux runs only from memory. It takes its Wi-Fi firmware from your clock's Android, which it
+opens read-only. Look around: nothing is written until the next step.
+
+Open the menu at the top left, then **Wi-Fi**, and join your network. If there is no Wi-Fi, stop
+here and [open an issue](https://github.com/adamk324/mi-clock-linux/issues): the next step needs it.
+
+### 6. Install
+
+**Info**, **Install**, **Continue**, and the red **Erase**. **This is the point of no return.** The clock
+downloads the latest build, writes it to `boot`, and turns the `super`, `cache` and `userdata`
+partitions into one Linux disk of 3.4 GB. Leave it plugged in until it says that Linux is
+installed, then tap **Restart**. All other partitions are locked while it does this.
+
+The clock now starts Linux by itself. For your time zone, see [below](#good-to-know).
+
+## If something goes wrong
+
+- **The clock does not start Linux any more:** start the one in recovery again, with both volume
+  buttons. It stays in memory, whatever is on the disk. Join Wi-Fi there, and either use **Install**
+  again, which erases the Linux disk, or put only the start-up part back over USB:
+  `/clock-update fetch && /clock-disk write-boot /tmp/update/boot.gz`
+- **It hangs:** hold the middle button for about 10 seconds.
+- **The power failed during step 6:** the same recovery can finish the installation.
+- **Back to Android:** write `boot`, `recovery`, `super`, `cache`, `userdata` and `vbmeta` from your
+  backup with MTKClient. Fastboot is hard to reach without Android, but MTKClient does not need
+  it. We have written single partitions back like this, but never all of them.
+
+## Use it
 
 **Clock faces:** swipe left or right on the clock for the next face (digital, analog, words,
 night), or pick one in the menu at the top left. The menu also has the settings, Wi-Fi,
@@ -39,17 +104,8 @@ information, updates, the text console and restart.
 
 **Middle button:** a short press turns the screen off or on; a touch also turns it on.
 
-**Bluetooth speaker:** **Bluetooth** in the menu turns it on and pairs a phone; compare the
-code on both screens. Music opens a page with the song, artist, app and phone, and buttons
-to pause and skip. The chip announces Secure Connections, but no data gets through with it,
-so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
-
-**Chromium:** `apk add chromium`, then open it from the desktop's menu. It runs as a user of its
-own, with its sandbox on (`rootfs/clock-browser`). With 1 GB of memory, keep to a tab or two.
-
-**Your PC's mouse and keyboard:** `clock-control.bat` opens a window on Windows that passes them
-to the clock over the USB cable: to the desktop after a click into it, until F12, and on the
-clock face as taps. Keys can be held, which the keyboard on the screen cannot do.
+**Updates:** a blue dot on the menu says that there is a newer build. **Info**, **Update**, **Install**
+puts it into `boot`; your files stay.
 
 **Desktop:** **Desktop** in the menu opens LXQt, or installs it first (670 MB). "LXQt
 (GPU)" is the same with the windows put together by the GPU ([gpu/](gpu/README.md)); a picture
@@ -59,97 +115,44 @@ Xfce are offered as well, and a file in `/etc/clock/desktops` adds others (see
 to drag, hold and let go for a right click, two fingers to scroll. A tap with two fingers
 shows the keyboard. The clock button on the panel, or the keyboard's **Clock** key, goes
 back to the clock.
-X draws with the processor; the display chip itself mixes in the see-through keyboard,
-which `ui/clock-pad.c` draws on a layer of its own.
 
-**Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
-`boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
-and your firmware in `recovery` (both volume buttons at power-on). With
-`--stock recovery.bin --append "no-disk from-recovery"` it stays in memory, also when the
-installed system is damaged. If only `boot` is damaged, join Wi-Fi there and run
-`/clock-update fetch && /clock-disk write-boot /tmp/update/boot.gz`.
+**Chromium:** `apk add chromium`, then open it from the desktop's menu. It runs as a user of its
+own, with its sandbox on (`rootfs/clock-browser`). With 1 GB of memory, keep to a tab or two.
 
-**Starting without a PC:** an image made with `--stock recovery.bin` works from the
-`recovery` partition (`fastboot flash recovery`), leaving Android in `boot`. Hold
-both volume buttons while the clock powers on to start it. From storage, LK needs
-two things that `fastboot boot` does not: a ramdisk that is not empty and, for
-recovery, the original's device tree overlay. `tools/mkboot.py` takes care of both.
+**Bluetooth speaker:** **Bluetooth** in the menu turns it on and pairs a phone; compare the
+code on both screens. Music opens a page with the song, artist, app and phone, and buttons
+to pause and skip. The chip announces Secure Connections, but no data gets through with it,
+so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
 
-## Approach
+**Sound:** the speaker works (the microphones are left off). On the clock, `/clock-sound test`
+plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
+the volume, from 0 to 10. Other programs play through ALSA's
+default device, several at a time; the amplifier is only on while something plays.
+The volume can also be set with the clock's volume buttons and under **Settings**.
 
-It starts from what an earlier project,
-[x04g-ios12](https://github.com/adamk324/x04g-ios12), measured on a real clock
-while booting another kernel there:
+**A command line on your PC:** double-click `clock-terminal.bat` (Windows, from this repository) with
+the clock on the USB cable. `apk add htop` installs a program; `apk search` and `apk del` find and
+remove them. `tools\push.ps1 <file> <path on the clock>` copies a file. Only one of these
+windows can be open at a time.
 
-- LK, the bootloader, unpacks and starts a 64-bit image with `fastboot boot`.
-- The framebuffer is at `0x7f2c0000`, 480x800, and needs opaque pixels.
-- One CPU core, its timer and the interrupt controller work.
-- LK's watchdog must be stopped, and LK's own text erased.
+**Your PC's mouse and keyboard:** `clock-control.bat` opens a window on Windows that passes them
+to the clock over the USB cable: to the desktop after a click into it, until F12, and on the
+clock face as taps. Keys can be held, which the keyboard on the screen cannot do.
 
-So the first image describes only that hardware to Linux. More is added one step
-at a time, and the log is on the clock's screen from the first moment:
+### Good to know
 
-| Image | Adds | Command line |
-|---|---|---|
-| 1 | nothing: the hardware above | `clock-min.dtb`, `nr_cpus=1` |
-| 2 | the other three CPU cores | `clock-min.dtb` |
-| 3 | a shell on the USB port | `clock-usb.dtb` |
-| 4 | the touch panel, as `/dev/input/event0` | `clock-touch.dtb` |
-| 5 | backlight, real-time clock and the touch interface (`ui/`) | `clock-ui.dtb` |
-| 6 | Wi-Fi | `clock-wifi.dtb` |
+- **You are root, and there is no password.** Whoever has the USB cable owns the clock. Nothing
+  listens on the network.
+- **Time zone:** a new installation shows UTC. In the command line:
+  `echo 'CET-1CEST,M3.5.0,M10.5.0/3' > /timezone` for Central Europe
+  ([others](https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv)), then restart.
+- **It has 1 GB of memory.** Chromium is happy with a tab or two.
+- **What is missing:** the microphones, 5 GHz Wi-Fi, alarms.
 
-Until you tap **Install**, every partition is locked against writing, so the clock's
-Android stays as it is. Reading was checked first: 21 of 25
-partitions matched a backup, among them the 1.5 GB `super`.
-Add `--append checks` to `mkboot.py` to test the timer, memory and cores and to
-load the drivers one by one, and `--append memtest=4` to have the kernel test its
-RAM at start-up. Graphics acceleration comes later.
+## How it works
 
-## Build
-
-GitHub Actions builds the kernel, the device trees and the Alpine root file
-system, and publishes them as a release. Download its files to `out/kernel`, then
-(Python 3 and LLVM needed):
-
-```
-boot/build.sh
-python tools/mkboot.py --stock boot.bin --append nr_cpus=1 --out out/clock-1.img
-python tools/mkboot.py --stock boot.bin --out out/clock-2.img
-python tools/mkboot.py --stock boot.bin --dtb clock-usb.dtb --out out/clock-3.img
-python tools/mkboot.py --stock boot.bin --dtb clock-touch.dtb --out out/clock-4.img
-python tools/mkboot.py --stock boot.bin --dtb clock-ui.dtb --timezone UTC0 --out out/clock-5.img
-python tools/mkboot.py --stock boot.bin --dtb clock-wifi.dtb --firmware firmware --out out/clock-6.img
-```
-
-`boot.bin` is your own clock's boot partition; the image header is copied from
-it. `firmware` holds your clock's own Wi-Fi files, which are not in this repo:
-`ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`, `WIFI_RAM_CODE_8167`
-and `WMT_SOC.cfg` from Android's `/vendor/firmware`, and `WIFI_NVRAM`, which is
-`APCFG/APRDEB/WIFI` in the `nvdata` partition (calibration and MAC address). `python tools/qemu_test.py --out out/qemu.png` tries the kernel in QEMU first.
-
-## Run
-
-Only on an unlocked X04G, with a full backup of its eMMC:
-
-```
-fastboot boot out/clock-1.img
-```
-
-From image 3 on, the clock appears on the PC as a USB serial port after a few
-seconds. Open it in any terminal program, or run single commands from Windows:
-
-```
-powershell -ExecutionPolicy Bypass -File tools\clock.ps1 "uname -a"
-```
-
-To join a Wi-Fi network, use the **Wi-Fi** button on the clock, or run
-`tools\wifi.ps1` the same way; it asks for the password. `tools/screenshot.py` saves
-a picture of the clock's screen.
-
-The shell has no password: anyone with the cable is root.
-
-Use `boot`, never `flash`. Hold the power button for about 10 seconds to return
-to Android.
+[docs/development.md](docs/development.md) has the way here step by step, how to build it, and how to
+try images from memory. [gpu/README.md](gpu/README.md) is about the GPU.
 
 ## Layout
 
@@ -159,8 +162,10 @@ boot/     the code between the bootloader and Linux
 rootfs/   the first program Linux starts
 ui/       the touch interface
 wifi/     starts the Wi-Fi chip
+gpu/      Mesa for the clock's GPU, and tests
+recovery/ makes the recovery image from your own backup
 tools/    boot image builder, QEMU test, commands over USB
 ```
 
-GPL-2.0. The Wi-Fi driver is MediaTek's. The interface uses the Aileron font (CC0). The kernel is mainline Linux plus the MT8167 work of
+GPL-2.0. The Wi-Fi driver is MediaTek's; its firmware is not in this repository or its releases. The interface uses the Aileron font (CC0). The kernel is mainline Linux plus the MT8167 work of
 [Luca Leonardo Scorcia](https://github.com/lscorcia/linux).
