@@ -1,19 +1,23 @@
 #!/bin/sh
 # The speaker.
 #   clock-sound start         loads the drivers and connects the speaker
-#   clock-sound volume <n>    sets the volume, 0 to 15 (2 dB a step)
+#   clock-sound volume <n>    sets the volume, 0 (silent) to 15 (2 dB a step)
 #   clock-sound test          plays a short, quiet tone
 #   clock-sound play <file>   plays a .wav file
 # Needs alsa-utils, which the installed system fetches by itself.
 fail() { echo "$1"; exit 1; }
 set_to() { amixer -q -c 0 cset "name=$1" "$2" > /dev/null || fail "No sound control \"$1\""; }
 
-amp() { set_to "Ext Spk Amp Switch" "$1"; }	# pin 51; off when nothing plays
+amp() {	# on, off: pin 51; off when nothing plays, and at volume 0
+	[ "$1" = off ] || [ "$(cat /etc/clock/volume 2>/dev/null)" != 0 ] || return 0
+	set_to "Ext Spk Amp Switch" "$1"
+}
 
 volume() {
 	[ "$1" -ge 0 ] 2>/dev/null && [ "$1" -le 15 ] || fail "The volume goes from 0 to 15"
-	set_to "Voice Amp Playback Volume" "$1"
 	mkdir -p /etc/clock && echo "$1" > /etc/clock/volume
+	set_to "Voice Amp Playback Volume" "$1"
+	[ "$1" != 0 ] || amp off
 }
 
 case $1 in

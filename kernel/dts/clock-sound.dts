@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * clock-disk.dts plus the speaker: the chip's audio engine and codec, and the
+ * clock-disk.dts plus the volume buttons and the speaker: the chip's audio engine and codec, and the
  * amplifier behind pin 51. Values are the ones of mt8167.dtsi, mt6392.dtsi and
  * mt8167-xiaomi-x04g.dts in the kernel.
  *
@@ -8,6 +8,7 @@
  * stay off. The sound driver says once that it cannot set those supplies.
  */
 #include "clock-disk.dts"
+#include <dt-bindings/input/input.h>
 
 / {
 	model = "Xiaomi Mi Smart Clock";
@@ -39,7 +40,48 @@
 	};
 
 	soc {
+		keypad@10002000 {
+			compatible = "mediatek,mt8516-keypad", "mediatek,mt6779-keypad";
+			reg = <0 0x10002000 0 0x1000>;
+			interrupts = <GIC_SPI 149 IRQ_TYPE_EDGE_FALLING>;
+			clocks = <&clk26m>;
+			clock-names = "kpd";
+			debounce-delay-ms = <32>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&keypad_pins>;
+			keypad,num-rows = <1>;
+			keypad,num-columns = <1>;
+			linux,keymap = <MATRIX_KEY(0x00, 0x00, KEY_VOLUMEUP)>;
+			mediatek,keys-per-group = <1>;
+		};
+
+		pwrap@1000f000 {
+			pmic {
+				keys {
+					compatible = "mediatek,mt6392-keys";
+					/*
+					 * Holding the power button must go on resetting the
+					 * clock. Without this the driver turns that off.
+					 */
+					mediatek,long-press-mode = <1>;
+					power-off-time-sec = <0>;
+
+					key-home {
+						linux,keycodes = <KEY_VOLUMEDOWN>;
+					};
+				};
+			};
+		};
+
 		pinctrl@10005000 {
+			keypad_pins: keypad-pins {
+				pins_cols {
+					pinmux = <MT8167_PIN_42_KPCOL0__FUNC_KPCOL0>;
+					bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+					input-enable;
+				};
+			};
+
 			amp_off: amp-off-pins {
 				pins {
 					pinmux = <MT8167_PIN_51_SPI_MO__FUNC_GPIO51>;

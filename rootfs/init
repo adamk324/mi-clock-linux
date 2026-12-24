@@ -9,7 +9,7 @@
 # Words for the kernel command line (tools/mkboot.py --append):
 #   checks                  test the timer, memory and cores, and load the drivers
 #                           slowly, to see which one fails
-#   load-usb-drivers, load-touch-drivers, load-ui-drivers, ui-taps=X,Y/X,Y
+#   load-usb-drivers, load-touch-drivers, load-ui-drivers, ui-taps=X,Y/X,Y/+/-
 #                           for QEMU, which does not have the hardware
 #   no-disk                 stay in memory even if Linux is installed
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin HOME=/root TERM=linux
@@ -149,6 +149,9 @@ if device backlight || word load-ui-drivers; then
 	load Interface rtc-mt6397 pwm-mtk-disp pwm_bl
 fi
 
+# The volume buttons, after the touch panel, which has to be event0.
+if device soc/keypad@10002000; then load Buttons mt6779-keypad mtk-pmic-keys; fi
+
 # The speaker. A clock that has just been updated may still have to fetch the tools.
 sound() { [ ! -x /usr/bin/amixer ] || /clock-sound start > /run/sound.log 2>&1; }
 if device sound; then sound & fi
@@ -219,7 +222,8 @@ if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 		#!/bin/sh
 		for l in "Downloading the system" "Writing the system" "Erasing Android" "Copying Linux" "Done"; do echo "$l"; sleep 3; done
 	X
-	chmod +x /wifi-scan /wifi-connect /clock-update /clock-disk; echo "new 99" > /run/update; echo possible > /run/disk
+	printf '#!/bin/sh\nmkdir -p /etc/clock; echo "$2" > /etc/clock/volume\n' > /clock-sound
+	chmod +x /wifi-scan /wifi-connect /clock-update /clock-disk /clock-sound; echo "new 99" > /run/update; echo possible > /run/disk
 	event() {	# type, code, value: a struct input_event with time 0
 		z='\0\0\0\0\0\0\0\0'
 		printf "$z$z\\$(printf %o "$1")\\0\\$(printf %o $(($2 & 255)))\\$(printf %o $(($2 >> 8)))\\$(printf %o $(($3 & 255)))\\$(printf %o $(($3 >> 8)))\\0\\0"
@@ -228,6 +232,10 @@ if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 		exec 3<> $input
 		for t in $(sed 's/.*ui-taps=\([^ ]*\).*/\1/; s|/| |g' /proc/cmdline); do
 			sleep 2
+			case $t in	# a volume button
+			+|-)	k=115; [ $t = + ] || k=114
+				{ event 1 $k 1; event 0 0 0; event 1 $k 0; event 0 0 0; } >&3; continue ;;
+			esac
 			{ event 3 0 "${t%,*}"; event 3 1 "${t#*,}"; event 1 330 1; event 0 0 0; } >&3
 			sleep 1
 			{ event 1 330 0; event 0 0 0; } >&3

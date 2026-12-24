@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Touch interface for the Mi Smart Clock: a clock face, brightness, Wi-Fi, system
- * information, updates, the text console and restart. It draws straight to /dev/fb0 and
+ * information, updates, the text console and restart. The volume buttons work on
+ * every screen. It draws straight to /dev/fb0 and
  * reads touches from an input device; it needs no library but libc.
  *
  *   clock-ui [input device]      default /dev/input/event0
@@ -401,6 +402,33 @@ static void fan(int x, int y, int on, uint32_t colour)
 		}
 }
 
+/* ---- volume ---- */
+
+#define LOUDEST 15		/* steps of 2 dB; 0 is silent */
+static int volume = 3;
+static time_t volume_until;	/* show the bar until then */
+
+static void volume_read(void)
+{
+	char s[16];
+
+	if (read_line("/etc/clock/volume", s, sizeof(s)))
+		volume = atoi(s) < 0 ? 0 : atoi(s) > LOUDEST ? LOUDEST : atoi(s);
+}
+
+static void volume_set(int to)
+{
+	char s[64];
+
+	to = to < 0 ? 0 : to > LOUDEST ? LOUDEST : to;
+	if (to == volume)
+		return;
+	volume = to;
+	snprintf(s, sizeof(s), "/clock-sound volume %d > /dev/null 2>&1", volume);
+	if (system(s))
+		return;			/* no speaker in this image */
+}
+
 /* ---- updates ---- */
 
 static enum { CHECKING, NEWEST, AVAILABLE, INSTALLING, UPDATE_FAILED } update;
@@ -448,7 +476,7 @@ static int can_install(void)
 
 enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
 enum action { NONE, GO_HOME, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
-	      GO_UPDATE, INSTALL, GO_SETUP, CONTINUE, ERASE_ANDROID, SLIDER, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
+	      GO_UPDATE, INSTALL, GO_SETUP, CONTINUE, ERASE_ANDROID, SLIDER, VOLUME, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
 	      PICK = 0x100, KEY = 0x200 };
 
 struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
@@ -486,15 +514,16 @@ static void layout(void)
 	n_buttons = 0;
 	switch (now) {
 	case HOME:
-		button(32, 344, 138, 100, "Light", GO_LIGHTS);
+		button(32, 344, 138, 100, "Settings", GO_LIGHTS);
 		button(181, 344, 138, 100, "Wi-Fi", GO_WIFI);
 		button(330, 344, 138, 100, "Info", GO_INFO);
 		button(479, 344, 138, 100, "Console", GO_CONSOLE);
 		button(628, 344, 138, 100, "Restart", GO_RESTART);
 		break;
 	case LIGHTS:
-		button(60, 170, 680, 120, "", SLIDER);
-		button(290, 356, 220, 88, "Back", GO_HOME);
+		button(60, 74, 680, 100, "", SLIDER);
+		button(60, 230, 680, 100, "", VOLUME);
+		button(290, 368, 220, 84, "Back", GO_HOME);
 		break;
 	case WIFI:
 		for (int i = 0; i < ROWS && page * ROWS + i < n_nets; i++)
@@ -766,6 +795,37 @@ static void draw_setup(void)
 	}
 }
 
+static void volume_text(char *to, int size)
+{
+	if (volume)
+		snprintf(to, size, "Volume %d of %d", volume, LOUDEST);
+	else
+		snprintf(to, size, "Sound is off");
+}
+
+static void slider(int y, int value, int most)
+{
+	int x = TRACK_X + TRACK_W * value / most;
+
+	box(TRACK_X, y - 12, TRACK_W, 24, 12, CARD);
+	if (value)
+		box(TRACK_X, y - 12, x - TRACK_X < 24 ? 24 : x - TRACK_X, 24, 12, ACCENT);
+	box(x - 30, y - 30, 60, 60, 30, WHITE);
+}
+
+/* Over any screen, for a moment after a volume button. */
+static void draw_volume(void)
+{
+	char s[32];
+
+	volume_text(s, sizeof(s));
+	box(190, 24, 420, 104, 26, PRESSED);
+	centred(&small, W / 2, 68, s, WHITE);
+	box(220, 88, 360, 14, 7, CARD);
+	if (volume)
+		box(220, 88, 360 * volume / LOUDEST, 14, 7, ACCENT);
+}
+
 static void draw(int all)
 {
 	time_t t = time(NULL);
@@ -795,13 +855,12 @@ static void draw(int all)
 		box(250, 312, 5 * tm.tm_sec + 5, 4, 2, ACCENT);	/* seconds */
 		break;
 	case LIGHTS: {
-		int x = TRACK_X + TRACK_W * level / 100;
-
 		snprintf(s, sizeof(s), "Brightness %d%%", level);
-		centred(&mid, W / 2, 110, s, WHITE);
-		box(TRACK_X, 218, TRACK_W, 24, 12, CARD);
-		box(TRACK_X, 218, x - TRACK_X, 24, 12, ACCENT);
-		box(x - 32, 198, 64, 64, 32, WHITE);
+		centred(&mid, W / 2, 66, s, WHITE);
+		slider(124, level, 100);
+		volume_text(s, sizeof(s));
+		centred(&mid, W / 2, 222, s, WHITE);
+		slider(280, volume, LOUDEST);
 		break;
 	}
 	case WIFI:
@@ -840,6 +899,8 @@ static void draw(int all)
 		}
 	if ((now == HOME || now == INFO) && update_waiting())	/* a dot on Info, then on Update */
 		box(now == HOME ? 446 : can_install() ? 482 : 602, now == HOME ? 354 : 386, 14, 14, 7, ACCENT);
+	if (time(NULL) < volume_until && now != LIGHTS)
+		draw_volume();
 	flush(all);
 }
 
@@ -932,7 +993,10 @@ static void act(int a)
 		job_stop();
 		now = HOME;
 		break;
-	case GO_LIGHTS: now = LIGHTS; break;
+	case GO_LIGHTS:
+		volume_read();
+		now = LIGHTS;
+		break;
 	case GO_WIFI:
 		job_stop();
 		wipe(password, sizeof(password));
@@ -1003,6 +1067,9 @@ static void finger(int what, int x, int y)
 	if (held && held->act == SLIDER) {
 		if (what >= 0)
 			light_set((x - TRACK_X) * 100 / TRACK_W);
+	} else if (held && held->act == VOLUME) {
+		if (what >= 0)
+			volume_set(((x - TRACK_X) * LOUDEST + TRACK_W / 2) / TRACK_W);
 	} else if (what == -1 && over) {
 		int a = held->act;
 
@@ -1018,6 +1085,43 @@ static void quit(int sig)
 {
 	text_mode(1);
 	_exit(sig ? 128 + sig : 0);
+}
+
+static void volume_key(int code)
+{
+	volume_read();			/* it may have been set elsewhere */
+	volume_set(volume + (code == KEY_VOLUMEUP ? 1 : -1));
+	volume_until = time(NULL) + 3;
+	draw(0);
+}
+
+/* The other input devices: volume + is on the chip, volume - on the power chip. */
+#define KEY_DEVICES 4
+static int key_fd[KEY_DEVICES] = { -1, -1, -1, -1 };
+
+static void keys_open(const char *touch)
+{
+	char path[32];
+
+	for (int i = 0; i < KEY_DEVICES; i++) {
+		snprintf(path, sizeof(path), "/dev/input/event%d", i);
+		if (key_fd[i] < 0 && strcmp(path, touch))
+			key_fd[i] = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	}
+}
+
+static void keys_read(int i)
+{
+	struct input_event e;
+	int n;
+
+	while ((n = read(key_fd[i], &e, sizeof(e))) == sizeof(e))
+		if (e.type == EV_KEY && e.value && (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN))
+			volume_key(e.code);
+	if (!n || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+		close(key_fd[i]);
+		key_fd[i] = -1;
+	}
 }
 
 int main(int argc, char **argv)
@@ -1051,6 +1155,7 @@ int main(int argc, char **argv)
 	signal(SIGINT, quit);
 	signal(SIGPIPE, SIG_IGN);
 	light_init();
+	volume_read();
 	if (read_line("/version", s, sizeof(s)))
 		build = atoi(s);
 	text_mode(0);
@@ -1058,7 +1163,7 @@ int main(int argc, char **argv)
 
 	for (;;) {
 		struct input_event e[32];
-		struct pollfd p[2];
+		struct pollfd p[2 + KEY_DEVICES];
 		struct timespec ts;
 		int n;
 
@@ -1068,7 +1173,13 @@ int main(int argc, char **argv)
 		p[0] = (struct pollfd){ .fd = in, .events = POLLIN };
 		/* Leave results for later while a finger is down: the buttons would move. */
 		p[1] = (struct pollfd){ .fd = held ? -1 : job.fd, .events = POLLIN };
-		n = poll(p, 2, 1001 - ts.tv_nsec / 1000000);	/* to the next second */
+		keys_open(input);
+		for (int i = 0; i < KEY_DEVICES; i++)
+			p[2 + i] = (struct pollfd){ .fd = key_fd[i], .events = POLLIN };
+		n = poll(p, 2 + KEY_DEVICES, 1001 - ts.tv_nsec / 1000000);	/* to the next second */
+		for (int i = 0; n > 0 && i < KEY_DEVICES; i++)
+			if (p[2 + i].revents)
+				keys_read(i);
 		if (n > 0 && p[1].revents) {
 			int done = job_read();
 
@@ -1107,6 +1218,9 @@ int main(int argc, char **argv)
 				y = e[i].value;
 			else if (e[i].type == EV_KEY && e[i].code == BTN_TOUCH)
 				down = e[i].value;
+			else if (e[i].type == EV_KEY && e[i].value &&	/* QEMU sends them here */
+				 (e[i].code == KEY_VOLUMEUP || e[i].code == KEY_VOLUMEDOWN))
+				volume_key(e[i].code);
 			else if (e[i].type == EV_SYN && e[i].code == SYN_REPORT) {
 				if (down || was)
 					finger(down - was, x, y);
