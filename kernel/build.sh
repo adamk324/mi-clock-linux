@@ -120,9 +120,23 @@ s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVIS
 open(sys.argv[1], "w").write(s)
 P
 
-# While this version sets up its tiling unit, that writes to 0xf800000000, then 0xf900000000, and stops for
-# ever if there is no memory. (Found by experiment: the later versions, whose firmware
-# we use, do not do this.) Give every address space some memory there.
+# This GPU has the hardware fault that Imagination calls BRN 65273. Its firmware works around
+# it, but counts on the memory being laid out in a special way, which the free driver does not
+# know: every heap at another place (here), and memory at 0xf800000000 and 0xf900000000 (below).
+# Without the first, some geometry jobs end in a fault at 0x65c0000000; without the second, the
+# tiling unit never gets ready. The values are from rgxheapconfig_65273.h of Imagination's own
+# driver (MIT or GPL-2.0). No other GPU will use this kernel, so replace them for good.
+python3 - drivers/gpu/drm/imagination/pvr_rogue_heap_config.h <<'P'
+import re, sys
+s = open(sys.argv[1]).read()
+for heap, base, size in (("GENERAL", "0x65C0000000ull", "SZ_2G"), ("PDSCODEDATA", "0xA800000000ull", "SZ_1G"),
+                         ("USCCODE", "0xBA00000000ull", "SZ_1G"), ("TRANSFER_FRAG", "0x0000010000ull", "(SZ_1G - SZ_64K)"),
+                         ("VISTEST", "0xE400000000ull", "SZ_2M")):
+    for what, value in (("BASE", base), ("SIZE", size)):
+        s, n = re.subn(r"(#define ROGUE_%s_HEAP_%s) .*" % (heap, what), r"\1 %s	/* for BRN 65273 */" % value, s)
+        assert n == 1, (heap, what)
+open(sys.argv[1], "w").write(s)
+P
 python3 - drivers/gpu/drm/imagination/pvr_vm.c <<'P'
 import sys
 s = open(sys.argv[1]).read()
