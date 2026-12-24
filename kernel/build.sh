@@ -51,35 +51,6 @@ sed -i 's/tm->tm_year = data\[RTC_OFFSET_YEAR\];/tm->tm_year = data[RTC_OFFSET_Y
 [ "$(grep -c ') + 68;\|\] + 68;\|tm_year - 68\|mktime64(1968, 1, 1\|mktime64(2095' $rtc)" = 6 ] &&
   ! grep -q 'start_time' $rtc || { echo "RTC edit failed"; exit 1; }
 
-# Windows resets the data channel when it goes on reading after a pause. The USB
-# controller's driver then took back the packet that was waiting to be sent, so
-# 512 bytes got lost each time. Keep it; it is sent with the new data toggle.
-python3 - drivers/usb/musb/musb_gadget_ep0.c <<'P'
-import sys
-s = open(sys.argv[1]).read()
-old = """					csr &= ~(MUSB_TXCSR_P_SENDSTALL |
-						 MUSB_TXCSR_P_SENTSTALL |
-						 MUSB_TXCSR_TXPKTRDY);
-"""
-assert s.count(old) == 1
-s = s.replace(old, """					halts++;
-					halts_waiting += csr & MUSB_TXCSR_TXPKTRDY;
-					csr &= ~(MUSB_TXCSR_P_SENDSTALL |
-						 MUSB_TXCSR_P_SENTSTALL);
-					if (!halt_keeps)
-						csr &= ~MUSB_TXCSR_TXPKTRDY;
-""")
-at = s.index("/* ep0 is always musb->endpoints[0].ep_in */")
-s = s[:at] + """static unsigned int halts, halts_waiting;
-static bool halt_keeps = true;
-module_param(halts, uint, 0444);
-module_param(halts_waiting, uint, 0444);
-module_param(halt_keeps, bool, 0644);
-
-""" + s[at:]
-open(sys.argv[1], "w").write(s)
-P
-
 python3 "$here/port-wifi.py" .
 
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig

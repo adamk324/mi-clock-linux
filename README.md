@@ -25,6 +25,7 @@ and Wi-Fi login. Make a backup first: nothing else brings Android back.
 over the USB cable. `apk add htop` installs a program, `apk search`, `apk del` and
 `apk upgrade` find, remove and update them. Programs run as text in that window; there is
 no desktop yet. Close it before you use the other tools here: they share the connection.
+`tools\push.ps1 <file> <path on the clock>` copies a file and checks it.
 
 **Sound:** the speaker works (the microphones are left off). On the clock, `/clock-sound test`
 plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
