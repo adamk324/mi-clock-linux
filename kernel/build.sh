@@ -110,7 +110,7 @@ s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVIS
 open(sys.argv[1], "w").write(s)
 P
 
-# While this version sets up its tiling unit, that writes to 0xf800000000, and stops for
+# While this version sets up its tiling unit, that writes to 0xf800000000, then 0xf900000000, and stops for
 # ever if there is no memory. (Found by experiment: the later versions, whose firmware
 # we use, do not do this.) Give every address space some memory there.
 python3 - drivers/gpu/drm/imagination/pvr_vm.c <<'P'
@@ -124,11 +124,13 @@ static int
 pvr_vm_map_te_memory(struct pvr_vm_context *vm_ctx)
 {
 	struct pvr_gem_object *obj = pvr_gem_object_create(vm_ctx->pvr_dev, SZ_1M, 0);
-	int err;
+	int err = 0;
 
 	if (IS_ERR(obj))
 		return PTR_ERR(obj);
-	err = pvr_vm_map(vm_ctx, obj, 0, PVR_TE_MEMORY, SZ_1M);
+	/* The same memory every 4 GB, up to the end of the address space. */
+	for (u64 at = PVR_TE_MEMORY; !err && at < PVR_PAGE_TABLE_ADDR_SPACE_SIZE; at += SZ_4G)
+		err = pvr_vm_map(vm_ctx, obj, 0, at, SZ_1M);
 	pvr_gem_object_put(obj);	/* the mapping holds it now */
 	return err;
 }
@@ -152,7 +154,7 @@ s = s.replace(old, """	kref_init(&vm_ctx->ref_count);
 old = """	if (is_user &&
 	    !pvr_find_heap_containing("""
 assert s.count(old) == 1
-s = s.replace(old, """	if (is_user && device_addr != PVR_TE_MEMORY &&
+s = s.replace(old, """	if (is_user && device_addr < PVR_TE_MEMORY &&
 	    !pvr_find_heap_containing(""")
 at = s.index("\n", s.rindex("#include")) + 1
 s = s[:at] + "\n#define PVR_TE_MEMORY 0xf800000000ull	/* see pvr_vm_map_te_memory() */\n" + s[at:]
