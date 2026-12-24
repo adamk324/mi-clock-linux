@@ -17,6 +17,15 @@ keep() {	# name, command: runs it, and starts it again when it ends
 	setsid sh -c 'echo $$ > "$0"; while :; do "$@"; sleep 3; done' "$run/$n.pid" "$@" > "$run/$n.log" 2>&1 < /dev/null &
 }
 
+programs() {	# the rescue system does without them, to be small
+	command -v bluealsa > /dev/null && return
+	[ "$(cat /sys/class/net/wlan0/operstate 2>/dev/null)" = up ] || fail "Join Wi-Fi first: it has to get a few programs"
+	# Straight into the file: what this script says afterwards goes over it
+	echo "Getting the programs for it" > /run/bluetooth.message
+	apk add $(cat /packages-disk) > /tmp/apk.log 2>&1 || fail "The programs could not be fetched"
+	/clock-sound start
+}
+
 settings() {	# the clock's address and radio settings, from Android's own partition
 	[ ! -s $settings ] || return 0
 	for p in /sys/class/block/*; do
@@ -31,7 +40,7 @@ settings() {	# the clock's address and radio settings, from Android's own partit
 case $1 in
 start)
 	[ ! -e $run/on ] || { echo "Bluetooth is already on"; exit 0; }
-	command -v bluealsa > /dev/null || fail "The Bluetooth programs are missing"
+	programs
 	mkdir -p $run /run/dbus /var/lib/bluealsa; settings; touch $run/on
 	modprobe hci_vhci; modprobe rfcomm
 	# Secure Connections: the chip offers it, but nothing gets through once it is used.

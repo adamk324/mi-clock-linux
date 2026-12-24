@@ -563,6 +563,17 @@ static int installed(void)
 	return !access("/etc/clock/installed", F_OK);
 }
 
+/* Started from the recovery partition: a system in memory, to install or repair */
+static int rescue(void)
+{
+	static int is = -1;
+	char s[1024];
+
+	if (is < 0)
+		is = read_line("/proc/cmdline", s, sizeof(s)) && strstr(s, "from-recovery");
+	return is;
+}
+
 static int can_install(void)
 {
 	char s[16];
@@ -608,7 +619,9 @@ static void bt_read(void)
 	}
 	last = t;
 
-	if (on != bt_on || time(NULL) > bt_since + 40)
+	if (!strncmp(bt_message, "Getting", 7))	/* programs; that takes longer */
+		bt_since = time(NULL);
+	if (on != bt_on || time(NULL) > bt_since + 40 || !access("/run/bluetooth.failed", F_OK))
 		bt_busy = 0;
 	bt_on = on;
 	bt_pairing = !access(BT "pairing", F_OK);
@@ -1258,6 +1271,8 @@ static void draw_bluetooth(void)
 	centred(&mid, W / 2, 80, "Bluetooth", WHITE);
 	if (bt_busy) {
 		centred(&small, W / 2, 170, bt_on ? "Turning off..." : "Turning on...", GREY);
+		if (!strncmp(bt_message, "Getting", 7))
+			centred(&small, W / 2, 310, bt_message, GREY);
 	} else if (!bt_on) {
 		centred(&small, W / 2, 170, "It is off. Turn it on to use the clock as a", GREY);
 		centred(&small, W / 2, 206, "speaker for your phone.", GREY);
@@ -1377,6 +1392,8 @@ static void draw(int all)
 			break;
 		}
 		draw_face(face);
+		if (rescue())
+			centred(&small, W / 2, 471, "Rescue system. Restart for the usual one.", GREY);
 		dbm = link_signal();
 		if (dbm && face != NIGHT)
 			fan(738, 62, bars(dbm), GREY);
@@ -1609,8 +1626,9 @@ static void act(int a)
 	case BT_SWITCH:
 		bt_busy = 1;
 		bt_since = time(NULL);
+		unlink("/run/bluetooth.failed");
 		run(bt_on ? "/clock-bluetooth off > /run/bluetooth.message 2>&1" :
-			    "/clock-bluetooth on > /run/bluetooth.message 2>&1");
+			    "/clock-bluetooth on > /run/bluetooth.message 2>&1 || : > /run/bluetooth.failed");
 		break;
 	case BT_PAIR: run("/clock-bluetooth pair > /run/bluetooth.message 2>&1"); break;
 	case BT_YES: run("echo yes > " BT "answer; rm -f " BT "code"); break;
