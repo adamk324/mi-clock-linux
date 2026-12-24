@@ -22,6 +22,11 @@ replace only that. The other partitions are locked, and the partition table stay
 is. This has worked on the clock (build 26): it starts Linux by itself and keeps its files
 and Wi-Fi login. Make a backup first: nothing else brings Android back.
 
+**Using it from a PC:** double-click `clock-terminal.bat` (Windows) for a root command line
+over the USB cable. `apk add htop` installs a program, `apk search`, `apk del` and
+`apk upgrade` find, remove and update them. Programs run as text in that window; there is
+no desktop yet. Close it before you use the other tools here: they share the connection.
+
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
 and your firmware in `recovery` (both volume buttons at power-on).
