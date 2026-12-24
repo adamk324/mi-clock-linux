@@ -100,7 +100,7 @@ s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVIS
 			       ROGUE_CR_SLC_CTRL_BYPASS_REQ_IPF_OBJ_EN |
 			       ROGUE_CR_SLC_CTRL_BYPASS_REQ_IPF_CPF_EN);
 		reg_val |= ROGUE_CR_SLC_CTRL_MISC_ENABLE_PSG_HAZARD_CHECK_EN;
-		drm_info_once(from_pvr_device(pvr_dev), "using the workarounds for 22.40.54.30\n");
+		drm_info_once(from_pvr_device(pvr_dev), "using the workarounds for 22.40.54.30\\n");
 	}
 
 """ + old)
