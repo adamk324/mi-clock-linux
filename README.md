@@ -15,6 +15,12 @@ minutes.
 Actions over Wi-Fi. The new kernel starts from the running one, so nothing is
 stored; the Wi-Fi login comes along. This has worked on the clock (build 19 to 20).
 
+**Starting without a PC:** an image made with `--stock recovery.bin` works from the
+`recovery` partition (`fastboot flash recovery`), leaving Android in `boot`. Hold
+both volume buttons while the clock powers on to start it. From storage, LK needs
+two things that `fastboot boot` does not: a ramdisk that is not empty and, for
+recovery, the original's device tree overlay. `tools/mkboot.py` takes care of both.
+
 ## Approach
 
 It starts from what an earlier project,
