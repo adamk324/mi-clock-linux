@@ -9,8 +9,9 @@ a touch interface with a clock face, brightness, system information, the text
 console and restart, takes the time from the clock's own time chip, and gives a
 root shell over the USB cable. It has only run for minutes at a time so far.
 
-Wi-Fi (image 6) is in progress: started by hand on the clock, it loads its firmware
-and finds networks. Joining one has not been tried yet.
+Wi-Fi (image 6) works on the clock when started by hand: it joined a 2.4 GHz WPA2
+network and reached the internet without losing a packet in a short test. Starting
+it automatically has not been tried on the clock yet.
 
 ## Approach
 
