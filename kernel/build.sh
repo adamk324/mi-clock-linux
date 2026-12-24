@@ -76,6 +76,37 @@ for old, new in (
 open(sys.argv[1], "w").write(s)
 P
 
+# This GPU version (22.40.54.30) has a fault in caching the data of what it draws
+# (BRN 61450), and one in the order of memory accesses (BRN 60084). These are the
+# settings with which Imagination's own driver avoids them. It goes by what the chip
+# says, as the driver has been told another version (gpuid=).
+python3 - drivers/gpu/drm/imagination/pvr_fw_startstop.c <<'P'
+import sys
+s = open(sys.argv[1]).read()
+old = """	pvr_cr_write32(pvr_dev, ROGUE_CR_SLC_CTRL_MISC, reg_val);
+
+	return 0;
+"""
+assert s.count(old) == 1
+s = s.replace("#include <linux/", "#include <drm/drm_print.h>\n#include <linux/", 1)
+s = s.replace(old, """	u32 revision = pvr_cr_read32(pvr_dev, ROGUE_CR_CORE_REVISION);
+
+	if (pvr_cr_read64(pvr_dev, ROGUE_CR_CORE_ID__PBVNC) == 0x001600280036001eull ||
+	    (PVR_CR_FIELD_GET(revision, CORE_REVISION_MAJOR) == 22 &&
+	     PVR_CR_FIELD_GET(revision, CORE_REVISION_MINOR) == 40)) {
+		u64 bypass = pvr_cr_read64(pvr_dev, ROGUE_CR_SLC_CTRL_BYPASS);
+
+		pvr_cr_write64(pvr_dev, ROGUE_CR_SLC_CTRL_BYPASS, bypass |
+			       ROGUE_CR_SLC_CTRL_BYPASS_REQ_IPF_OBJ_EN |
+			       ROGUE_CR_SLC_CTRL_BYPASS_REQ_IPF_CPF_EN);
+		reg_val |= ROGUE_CR_SLC_CTRL_MISC_ENABLE_PSG_HAZARD_CHECK_EN;
+		drm_info_once(from_pvr_device(pvr_dev), "using the workarounds for 22.40.54.30\n");
+	}
+
+""" + old)
+open(sys.argv[1], "w").write(s)
+P
+
 # For the GPU (see gpu/README.md); by leow149, GPL-2.0:
 # https://github.com/leow149/trimui-a133-mainline-port
 git apply "$here"/patches/*.patch
