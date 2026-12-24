@@ -206,12 +206,12 @@ run)
 	[ -n "$stopped" ] || [ $(($(cut -d. -f1 /proc/uptime) - began)) -gt 10 ] || fail "$name did not start"
 	;;
 stop)
-	[ -e $run/on ] || ! pidof Xorg > /dev/null || killall -9 Xorg
+	[ -e $run/on ] || ! pidof Xorg labwc > /dev/null || killall -9 Xorg labwc 2>/dev/null
 	[ -e $run/on ] || exit 0
-	touch $run/stopped; killall Xorg 2>/dev/null
+	touch $run/stopped; killall Xorg labwc 2>/dev/null
 	# Two programs must never draw on the screen at once, so make sure it is gone.
-	i=0; while pidof Xorg > /dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
-	killall -9 Xorg 2>/dev/null
+	i=0; while pidof Xorg labwc > /dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+	killall -9 Xorg labwc 2>/dev/null
 	i=0; while [ -e $run/on ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 	;;
 keyboard)

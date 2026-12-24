@@ -47,6 +47,7 @@ struct clockdrm {
 	struct drm_connector connector;
 	void __iomem *ovl;
 	u32 old_addr, old_con, old_inten;
+	atomic_t users;		/* programs that have the device open */
 	/* The next picture, and who wants to know when it is there. Under event_lock. */
 	bool waiting;
 	u32 next;
@@ -204,6 +205,23 @@ static const struct drm_mode_config_funcs clockdrm_mode_config_funcs = {
 	.atomic_commit = drm_atomic_helper_commit,
 };
 
+static int clockdrm_open(struct drm_device *drm, struct drm_file *file)
+{
+	atomic_inc(&to_clockdrm(drm)->users);
+	return 0;
+}
+
+/*
+ * A program may leave its last picture on the screen when it ends. With the last
+ * program gone, go back to /dev/fb0. That also frees the memory, and with it the
+ * GPU's driver, so that both can be removed.
+ */
+static void clockdrm_postclose(struct drm_device *drm, struct drm_file *file)
+{
+	if (atomic_dec_and_test(&to_clockdrm(drm)->users))
+		drm_atomic_helper_shutdown(drm);
+}
+
 DEFINE_DRM_GEM_DMA_FOPS(clockdrm_fops);
 
 static const struct drm_driver clockdrm_driver = {
@@ -213,10 +231,12 @@ static const struct drm_driver clockdrm_driver = {
 	.major = 1,
 	.minor = 0,
 	.fops = &clockdrm_fops,
+	.open = clockdrm_open,
+	.postclose = clockdrm_postclose,
 	DRM_GEM_DMA_DRIVER_OPS,
 };
 
-static const u32 clockdrm_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
+static const u32 clockdrm_formats[] = { DRM_FORMAT_XRGB8888 };
 
 static int clockdrm_probe(struct platform_device *pdev)
 {
