@@ -4,7 +4,7 @@ The clock has a PowerVR Rogue GE8300, version 22.40.54.30. On 2026-12-24 its own
 processor started for the first time under Linux and did 200 of 200 small jobs
 (`gpucheck.c`), also after sleeping. The same day it drew its first pictures in memory, with
 Mesa's Vulkan driver (`first.c`): a plain colour, and this triangle, 50 times in a row with
-the same result to the last pixel. Nothing it draws reaches the screen yet.
+the same result to the last pixel.
 
 ![The first triangle](triangle.png)
 
@@ -39,5 +39,21 @@ clock on 2026-12-24, waiting for each picture to be finished:
 Twelve runs in a row gave the same picture and no GPU errors. Zink warns that the driver
 lacks `fillModeNonSolid` (drawing outlines only).
 
-Still missing: a way for the pictures onto the screen, which has no DRM driver here. Copying
-them there would cost some of this speed. No real program has been tried yet.
+## On the screen
+
+`kernel/clockdrm.c` is a small display driver (KMS). It leaves the panel as the bootloader
+started it, and only tells the display chip which picture to show, between two pictures. The
+GPU draws straight into that memory. `kernel/dts/clock-gpu.dts` has it too; no image does.
+
+`show.c` tries it: `show plain` for a test picture, `showgl.sh cpu|gpu` for moving graphics
+(a turning triangle under six see-through windows). Measured on 2026-12-24, 480x800:
+
+| | Shown a second | Time to draw one | Processor time for one |
+|---|---|---|---|
+| GPU | 55.3, all the panel can show | 9.2 ms | 1.8 ms |
+| Processor (4 cores) | 44.1 | 16.7 ms | 49 ms |
+
+The GPU is small. The same scene took it 28.5 ms while its colours were calculated for every
+pixel instead of every corner.
+
+Still missing: the desktop on it.
