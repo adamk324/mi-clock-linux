@@ -23,6 +23,7 @@
 #define DETECT_SET_CHIP_ID	_IOW('w', 1, int)
 #define DETECT_GET_SOC_CHIP_ID	_IOR('w', 3, int)
 #define DETECT_DO_MODULE_INIT	_IOR('w', 4, int)
+#define DETECT_MODULE_CLEANUP	_IOR('w', 5, int)
 #define WMT_SET_STP_MODE	_IOW(0xa0, 5, int)
 #define WMT_SET_PATCH_NUM	_IOW(0xa0, 14, int)
 #define WMT_SET_PATCH_INFO	_IOW(0xa0, 15, char *)
@@ -83,24 +84,36 @@ static int send_patches(int fd)
 	return 0;
 }
 
-int main(void)
+static int register_drivers(void)
 {
 	int fd, id, r;
 
 	fd = open("/dev/wmtdetect", O_RDWR);
 	if (fd < 0)
-		return fail("/dev/wmtdetect") ? 1 : 0;
+		return fail("/dev/wmtdetect");
 	id = ioctl(fd, DETECT_GET_SOC_CHIP_ID, 0);
 	printf("clock-wifi: chip %#x\n", id);
 	if (id <= 0)
-		return 1;
+		return -1;
 	ioctl(fd, DETECT_SET_CHIP_ID, id);
+	/* The search for separate chips uses the same driver name as what follows. */
+	ioctl(fd, DETECT_MODULE_CLEANUP, id);
 	r = ioctl(fd, DETECT_DO_MODULE_INIT, id);
-	if (r) {
-		fprintf(stderr, "clock-wifi: starting the drivers failed: %d\n", r);
-		return 1;
-	}
 	close(fd);
+	/* It also fails when there is no Bluetooth, GPS or radio driver. */
+	if (r && access("/dev/wmtWifi", F_OK)) {
+		fprintf(stderr, "clock-wifi: starting the drivers failed: %d\n", r);
+		return -1;
+	}
+	return 0;
+}
+
+int main(void)
+{
+	int fd, r;
+
+	if (access("/dev/stpwmt", F_OK) && register_drivers())
+		return 1;
 
 	for (int i = 0; (fd = open("/dev/stpwmt", O_RDWR | O_NOCTTY)) < 0 && i < 30; i++)
 		usleep(100000);

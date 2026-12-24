@@ -10,6 +10,8 @@ $port.DtrEnable = $true; $port.RtsEnable = $true; $port.WriteTimeout = 3000
 $id = Get-Random -Minimum 100000 -Maximum 999999
 try {
     $port.Open()
+    # Ctrl-C ends whatever an interrupted command left behind.
+    $port.Write([string][char]3 + "`r"); Start-Sleep -Milliseconds 200; $null = $port.ReadExisting()
     # The markers are split in the command, so its echo does not match them.
     $port.Write("`rstty -echo; echo 'BEG''IN$id'; $Command`recho 'E''ND$id' `$?; stty echo`r")
     $text = ''; $end = (Get-Date).AddSeconds($Seconds)

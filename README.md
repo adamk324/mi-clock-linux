@@ -3,11 +3,14 @@
 Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
 MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 
-**Status (2026-12-24): all five images below work on a real clock.** Alpine Linux
+**Status (2026-12-24): images 1 to 5 below work on a real clock.** Alpine Linux
 runs on all four CPU cores with 983 MiB of RAM and starts in under a second. It has
 a touch interface with a clock face, brightness, system information, the text
 console and restart, takes the time from the clock's own time chip, and gives a
 root shell over the USB cable. It has only run for minutes at a time so far.
+
+Wi-Fi (image 6) is in progress: started by hand on the clock, it loads its firmware
+and finds networks. Joining one has not been tried yet.
 
 ## Approach
 
@@ -30,11 +33,12 @@ at a time, and the log is on the clock's screen from the first moment:
 | 3 | a shell on the USB port | `clock-usb.dtb` |
 | 4 | the touch panel, as `/dev/input/event0` | `clock-touch.dtb` |
 | 5 | backlight, real-time clock and the touch interface (`ui/`) | `clock-ui.dtb` |
+| 6 | Wi-Fi | `clock-wifi.dtb` |
 
-The kernel has **no storage driver**, so it cannot change the clock's Android.
+The kernel has **no driver for the storage controller**, so it cannot change the clock's Android.
 Add `--append checks` to `mkboot.py` to test the timer, memory and cores and to
 load the drivers one by one, and `--append memtest=4` to have the kernel test its
-RAM at start-up. Sound, Wi-Fi, Bluetooth, storage and graphics acceleration come
+RAM at start-up. Sound, Bluetooth, storage and graphics acceleration come
 later.
 
 ## Build
@@ -50,10 +54,14 @@ python tools/mkboot.py --stock boot.bin --out out/clock-2.img
 python tools/mkboot.py --stock boot.bin --dtb clock-usb.dtb --out out/clock-3.img
 python tools/mkboot.py --stock boot.bin --dtb clock-touch.dtb --out out/clock-4.img
 python tools/mkboot.py --stock boot.bin --dtb clock-ui.dtb --timezone UTC0 --out out/clock-5.img
+python tools/mkboot.py --stock boot.bin --dtb clock-wifi.dtb --firmware firmware --out out/clock-6.img
 ```
 
 `boot.bin` is your own clock's boot partition; the image header is copied from
-it. `python tools/qemu_test.py --out out/qemu.png` tries the kernel in QEMU first.
+it. `firmware` holds your clock's own Wi-Fi files, which are not in this repo:
+`ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`, `WIFI_RAM_CODE_8167`
+and `WMT_SOC.cfg` from Android's `/vendor/firmware`, and `WIFI_NVRAM`, which is
+`APCFG/APRDEB/WIFI` in the `nvdata` partition (calibration and MAC address). `python tools/qemu_test.py --out out/qemu.png` tries the kernel in QEMU first.
 
 ## Run
 
@@ -70,6 +78,8 @@ seconds. Open it in any terminal program, or run single commands from Windows:
 powershell -ExecutionPolicy Bypass -File tools\clock.ps1 "uname -a"
 ```
 
+To join a Wi-Fi network, run `tools\wifi.ps1` the same way; it asks for the password.
+
 The shell has no password: anyone with the cable is root.
 
 Use `boot`, never `flash`. Hold the power button for about 10 seconds to return
@@ -82,8 +92,9 @@ kernel/   source version, configuration, device trees, early screen console
 boot/     the code between the bootloader and Linux
 rootfs/   the first program Linux starts
 ui/       the touch interface
+wifi/     starts the Wi-Fi chip
 tools/    boot image builder, QEMU test, commands over USB
 ```
 
-GPL-2.0. The interface uses the Aileron font (CC0). The kernel is mainline Linux plus the MT8167 work of
+GPL-2.0. The Wi-Fi driver is MediaTek's. The interface uses the Aileron font (CC0). The kernel is mainline Linux plus the MT8167 work of
 [Luca Leonardo Scorcia](https://github.com/lscorcia/linux).

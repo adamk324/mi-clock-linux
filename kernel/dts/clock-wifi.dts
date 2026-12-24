@@ -58,9 +58,13 @@
 			pmic {
 				regulators {
 					wifi_1v8: vcn18 {
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
 						regulator-always-on;
 					};
 					wifi_3v5: vcn35 {
+						regulator-min-microvolt = <3500000>;
+						regulator-max-microvolt = <3500000>;
 						regulator-always-on;
 					};
 				};

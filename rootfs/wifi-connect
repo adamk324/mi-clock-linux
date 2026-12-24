@@ -1,0 +1,36 @@
+#!/bin/sh
+# Join a Wi-Fi network:   wifi-connect <network name> <password>, both in base64
+# Used by tools/wifi.ps1. Everything stays in memory: a restart forgets it.
+ssid=$(echo "$1" | base64 -d); pass=$(echo "$2" | base64 -d)
+umask 077
+hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+{
+	echo 'ctrl_interface=/run/wpa_supplicant'
+	echo 'network={'
+	echo "	ssid=$(hex "$ssid")"
+	if [ -n "$pass" ]; then
+		[ ${#pass} -ge 8 ] && [ ${#pass} -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters"; exit 1; }
+		# Only the derived key is kept, not the password.
+		echo "	psk=$(wpa_passphrase "$ssid" "$pass" | sed -n 's/^[ \t]*psk=//p')"
+	else
+		echo '	key_mgmt=NONE'
+	fi
+	echo '	scan_ssid=1'
+	echo '}'
+} > /run/wpa.conf || exit 1
+grep -q '^	psk=[0-9a-f]\|key_mgmt=NONE' /run/wpa.conf || { echo "could not make the key"; exit 1; }
+
+killall wpa_supplicant udhcpc 2>/dev/null; sleep 1
+ip link set wlan0 up || exit 1
+wpa_supplicant -B -D nl80211 -i wlan0 -c /run/wpa.conf > /run/wpa.log 2>&1 || { tail -n 3 /run/wpa.log; exit 1; }
+i=0
+until wpa_cli -i wlan0 status | grep -q '^wpa_state=COMPLETED'; do
+	i=$((i + 1))
+	[ $i -lt 25 ] || { echo "could not join the network; is the password right?"; killall wpa_supplicant; exit 1; }
+	sleep 1
+done
+echo "joined after $i s"
+udhcpc -i wlan0 -t 8 -n -q > /run/dhcp.log 2>&1 || { echo "no address from the router"; exit 1; }
+udhcpc -i wlan0 -b > /dev/null 2>&1
+ip -o -4 addr show wlan0 | awk '{print "address", $4}'
+ping -c 3 -W 3 1.1.1.1 > /dev/null 2>&1 && echo "internet: yes" || echo "internet: no answer"

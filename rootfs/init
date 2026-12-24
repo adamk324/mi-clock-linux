@@ -112,6 +112,13 @@ if device backlight || word load-ui-drivers; then
 	load Interface rtc-mt6397 pwm-mtk-disp pwm_bl
 fi
 
+# Wi-Fi takes a few seconds, so it starts in the background.
+if device soc/consys@18070000; then
+	(
+		modprobe mtk_wmt_detect && /clock-wifi && echo 1 > /dev/wmtWifi && ip link set wlan0 up
+	) > /run/wifi.log 2>&1 &
+fi
+
 input=/dev/input/event0
 if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 	input=/tmp/taps; mkfifo $input
