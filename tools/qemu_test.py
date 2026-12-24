@@ -7,8 +7,11 @@ MediaTek hardware, so this uses QEMU's own device tree with the clock's RAM size
 and framebuffer added. It tests everything except the clock's drivers.
 
     python tools/qemu_test.py --out out/qemu.png [--append nr_cpus=1] [--seconds 25]
+
+--disk gives it a disk; --from-boot starts what the disk's boot partition holds.
 """
 import argparse
+import gzip
 import json
 import os
 import socket
@@ -69,10 +72,32 @@ def save_png(path, fb):
     return sum(p >> 24 != 0xFF for p in px)
 
 
+def from_boot(disk, at):
+    """What LK would start: the kernel and system in a boot partition."""
+    with open(disk, "rb") as f:
+        f.seek(at)
+        head = f.read(2048)
+        assert head[:8] == b"ANDROID!", "no boot image"
+        blob = gzip.decompress(f.read(struct.unpack_from("<I", head, 8)[0]))
+    # The shim ends with the addresses of the device tree and Linux, and the end.
+    end = BLOB + len(blob)
+    for i in range(0, 4096, 4):
+        dtb, kernel, last = struct.unpack_from("<3Q", blob, i)
+        if (kernel, last) == (KERNEL, end):
+            break
+    else:
+        raise SystemExit("no shim in the boot image")
+    chosen = fdt.parse(blob[dtb - BLOB:]).child("chosen")
+    a, b = (int.from_bytes(chosen.props["linux,initrd-" + n], "big") for n in ("start", "end"))
+    return blob[KERNEL - BLOB:a - BLOB], blob[a - BLOB:b - BLOB]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--append", default="")
     ap.add_argument("--update", help="update file to put in the system as /update.tar.gz")
+    ap.add_argument("--disk", help="disk image to attach")
+    ap.add_argument("--from-boot", type=lambda v: int(v, 0), help="offset of its boot partition: start from there")
     ap.add_argument("--seconds", type=float, default=25)
     ap.add_argument("--port", type=int, default=4455)
     ap.add_argument("--out", required=True)
@@ -94,13 +119,17 @@ def main():
             chosen.props.pop(name, None)
         chosen.children.append(clock.child("chosen").child("framebuffer@7f2c0000"))
 
-        initrd = read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio") + system(kdir) + personal()
+        if a.from_boot is None:
+            image = read(kdir, "Image")
+            initrd = read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio") + system(kdir) + personal()
+        else:
+            image, initrd = from_boot(a.disk, a.from_boot)
         if a.update:
             c = Cpio()
             c.add("update.tar.gz", stat.S_IFREG | 0o644, read(a.update))
             initrd += c.finish()
         cmdline = f"{CMDLINE} {a.append}".replace("console=tty0", "console=ttyAMA0 console=tty0")
-        blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), read(kdir, "Image"), initrd, tree, cmdline)
+        blob, _ = build_blob(read(ROOT, "out", "shim-qemu.bin"), image, initrd, tree, cmdline)
         # QEMU keeps its own device tree in the first MiB, so the shim goes after it.
         with open(p("shim"), "wb") as f:
             f.write(blob[:4096])
@@ -112,9 +141,16 @@ def main():
             "-device", f"loader,file={p('shim')},addr={SHIM:#x},force-raw=on",
             "-device", f"loader,file={p('linux')},addr={KERNEL:#x},force-raw=on",
             "-device", f"loader,addr={SHIM:#x},cpu-num=0",
-            "-qmp", f"tcp:127.0.0.1:{a.port},server,nowait"])
+            "-qmp", f"tcp:127.0.0.1:{a.port},server,nowait"] + ([
+                "-drive", f"file={a.disk},format=raw,if=none,id=d,cache=writethrough",
+                "-device", "virtio-blk-device,drive=d"] if a.disk else []))
         try:
-            time.sleep(a.seconds)
+            try:
+                q.wait(a.seconds)
+                print(f"the system restarted; serial log in {log}")
+                return
+            except subprocess.TimeoutExpired:
+                pass
             qmp(a.port, "pmemsave", val=FB, size=W * H * 4, filename=p("fb"))
             faint = save_png(a.out, read(p("fb")))
         finally:

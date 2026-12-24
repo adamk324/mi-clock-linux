@@ -427,11 +427,28 @@ static void last_line(char *to, int size)
 	snprintf(to, size, "%.*s", end - start, job.out + start);
 }
 
+/* ---- installation on the clock's storage ---- */
+
+static enum { EXPLAIN, SURE, SETTING_UP, SET_UP, SETUP_FAILED } setup;
+static char setup_text[80];
+
+static int installed(void)
+{
+	return !access("/etc/clock/installed", F_OK);
+}
+
+static int can_install(void)
+{
+	char s[16];
+
+	return !installed() && read_line("/run/disk", s, sizeof(s)) && !strcmp(s, "possible");
+}
+
 /* ---- screens ---- */
 
-enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, RESTART, CONSOLE };
+enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
 enum action { NONE, GO_HOME, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
-	      GO_UPDATE, INSTALL, SLIDER, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
+	      GO_UPDATE, INSTALL, GO_SETUP, CONTINUE, ERASE_ANDROID, SLIDER, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
 	      PICK = 0x100, KEY = 0x200 };
 
 struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
@@ -448,7 +465,8 @@ static int over;			/* and whether it is still on it */
 
 static void button(int x, int y, int w, int h, const char *label, int act)
 {
-	int red = act == DO_RESTART, blue = act == CONNECT || act == INSTALL;
+	int red = act == DO_RESTART || act == ERASE_ANDROID;
+	int blue = act == CONNECT || act == INSTALL || act == CONTINUE;
 	struct button *b = &buttons[n_buttons++];
 
 	*b = (struct button){ x, y, w, h, "", act, red ? RED : blue ? 0x2f6fc4 : CARD,
@@ -514,8 +532,28 @@ static void layout(void)
 		}
 		break;
 	case INFO:
-		button(170, 376, 220, 80, "Back", GO_HOME);
-		button(410, 376, 220, 80, "Update", GO_UPDATE);
+		if (can_install()) {
+			button(50, 376, 220, 80, "Back", GO_HOME);
+			button(290, 376, 220, 80, "Update", GO_UPDATE);
+			button(530, 376, 220, 80, "Install", GO_SETUP);
+		} else {
+			button(170, 376, 220, 80, "Back", GO_HOME);
+			button(410, 376, 220, 80, "Update", GO_UPDATE);
+		}
+		break;
+	case SETUP:
+		if (setup == EXPLAIN) {
+			button(90, 350, 290, 96, "Cancel", GO_INFO);
+			button(420, 350, 290, 96, "Continue", CONTINUE);
+		} else if (setup == SURE) {	/* swapped, so that a double tap cancels */
+			button(90, 350, 290, 96, "Erase", ERASE_ANDROID);
+			button(420, 350, 290, 96, "Cancel", GO_INFO);
+		} else if (setup == SET_UP) {
+			button(255, 350, 290, 96, "Restart", DO_RESTART);
+		} else if (setup == SETUP_FAILED) {
+			button(90, 350, 290, 96, "Back", GO_INFO);
+			button(420, 350, 290, 96, "Try again", CONTINUE);
+		}
 		break;
 	case UPDATE:
 		if (update == INSTALLING)
@@ -692,7 +730,8 @@ static void draw_update(void)
 		snprintf(s, sizeof(s), "Build %d is ready. This is build %d.", next_build, build);
 		centred(&small, W / 2, 170, s, GREY);
 		centred(&small, W / 2, 208, "The clock starts again and keeps its Wi-Fi login.", GREY);
-		centred(&small, W / 2, 246, "Programs that you installed are lost.", GREY);
+		centred(&small, W / 2, 246, installed() ? "Your files and programs stay." :
+			"Programs that you installed are lost.", GREY);
 	} else if (update == NEWEST) {
 		snprintf(s, sizeof(s), "This is build %d.", build);
 		centred(&small, W / 2, 170, s, GREY);
@@ -701,6 +740,30 @@ static void draw_update(void)
 	}
 	if (update == INSTALLING)
 		centred(&small, W / 2, 330, "Please leave the clock on.", GREY);
+}
+
+static void draw_setup(void)
+{
+	static const char *const title[] = {
+		"Install Linux on this clock", "Erase Android for good?", "Installing",
+		"Linux is installed", "The installation did not work" };
+
+	centred(&mid, W / 2, 90, title[setup], WHITE);
+	if (setup == EXPLAIN) {
+		centred(&small, W / 2, 150, "Linux will start by itself, without a computer, and", GREY);
+		centred(&small, W / 2, 186, "keep its files, programs and Wi-Fi login.", GREY);
+		centred(&small, W / 2, 240, "It takes the place of Android. Android and", WHITE);
+		centred(&small, W / 2, 276, "everything saved in it are erased.", WHITE);
+	} else if (setup == SURE) {
+		centred(&small, W / 2, 160, "Android's system, apps, accounts and settings", GREY);
+		centred(&small, W / 2, 196, "are erased. Only a backup can bring them back.", GREY);
+	} else if (setup == SET_UP) {
+		centred(&small, W / 2, 170, "Restart to use it.", GREY);
+	} else {
+		centred(&small, W / 2, 180, setup_text, GREY);
+		if (setup == SETTING_UP)
+			centred(&small, W / 2, 330, "Please leave the clock on.", GREY);
+	}
 }
 
 static void draw(int all)
@@ -756,10 +819,15 @@ static void draw(int all)
 	case UPDATE:
 		draw_update();
 		break;
+	case SETUP:
+		draw_setup();
+		break;
 	case RESTART:
 		centred(&mid, W / 2, 130, "Restart the clock?", WHITE);
-		centred(&small, W / 2, 190, "Linux runs from memory, so Android starts again.", GREY);
-		centred(&small, W / 2, 228, "Files saved in Linux are lost.", GREY);
+		if (installed())
+			break;
+		centred(&small, W / 2, 190, "Linux runs from memory, so files", GREY);
+		centred(&small, W / 2, 228, "saved in it are lost.", GREY);
 		break;
 	default:
 		break;
@@ -771,7 +839,7 @@ static void draw(int all)
 			centred(&small, b->x + b->w / 2, b->y + b->h / 2 + 9, b->label, WHITE);
 		}
 	if ((now == HOME || now == INFO) && update_waiting())	/* a dot on Info, then on Update */
-		box(now == HOME ? 446 : 602, now == HOME ? 354 : 386, 14, 14, 7, ACCENT);
+		box(now == HOME ? 446 : can_install() ? 482 : 602, now == HOME ? 354 : 386, 14, 14, 7, ACCENT);
 	flush(all);
 }
 
@@ -817,6 +885,9 @@ static void job_done(void)
 			update = NEWEST;
 		else
 			update = UPDATE_FAILED;
+	} else if (now == SETUP && setup == SETTING_UP) {
+		last_line(setup_text, sizeof(setup_text));
+		setup = job.code ? SETUP_FAILED : SET_UP;
 	} else if (now == WIFI) {
 		scanned = job.code ? -1 : 1;
 		if (!job.code)
@@ -893,6 +964,15 @@ static void act(int a)
 		if (!job_start("/clock-update", "install", NULL, NULL))
 			update = INSTALLING;
 		update_text[0] = 0;
+		break;
+	case GO_SETUP:
+		now = SETUP;
+		setup = EXPLAIN;
+		break;
+	case CONTINUE: setup = SURE; break;
+	case ERASE_ANDROID:
+		setup_text[0] = 0;
+		setup = job_start("/clock-disk", "install", NULL, NULL) ? SETUP_FAILED : SETTING_UP;
 		break;
 	case GO_RESTART: now = RESTART; break;
 	case GO_CONSOLE: now = CONSOLE; text_mode(1); break;
@@ -996,7 +1076,9 @@ int main(int argc, char **argv)
 				job_done();
 			else if (now == UPDATE && update == INSTALLING)
 				last_line(update_text, sizeof(update_text));
-			if (done || now == UPDATE)
+			else if (now == SETUP && setup == SETTING_UP)
+				last_line(setup_text, sizeof(setup_text));
+			if (done || now == UPDATE || now == SETUP)
 				draw(0);
 		}
 		if (n <= 0) {
