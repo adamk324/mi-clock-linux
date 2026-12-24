@@ -49,6 +49,8 @@ sed -i 's/tm->tm_year = data\[RTC_OFFSET_YEAR\];/tm->tm_year = data[RTC_OFFSET_Y
 [ "$(grep -c ') + 68;\|\] + 68;\|tm_year - 68\|mktime64(1968, 1, 1\|mktime64(2095' $rtc)" = 6 ] &&
   ! grep -q 'start_time' $rtc || { echo "RTC edit failed"; exit 1; }
 
+python3 "$here/port-wifi.py" .
+
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig
 # Kconfig drops options silently when something they need is off.
 bad=0
@@ -64,7 +66,8 @@ dtbs=$(cd "$here/dts" && ls ./*.dts | sed 's|^\./|mediatek/|; s|dts$|dtb|')
 # shellcheck disable=SC2086
 make O="$work/obj" -j"$(nproc)" Image modules $dtbs || {
   echo "== all errors in the Wi-Fi driver =="
-  make -k O="$work/obj" -j"$(nproc)" drivers/misc/mediatek/ 2>&1 | grep -E 'error|undefined' | sort -u
+  make -k O="$work/obj" -j"$(nproc)" drivers/misc/mediatek/ 2>&1 |
+    grep -E 'In file included|inlined from|^ +from |In function|error|undefined'
   exit 1
 }
 cp "$work/obj/arch/arm64/boot/Image" "$work/obj/System.map" "$dest/"
