@@ -3,15 +3,13 @@
 Linux 7.4 with an Alpine user space for the Mi Smart Clock (X04G, MediaTek
 MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 
-**Status (2026-12-24): images 1 to 5 below work on a real clock.** Alpine Linux
-runs on all four CPU cores with 983 MiB of RAM and starts in under a second. It has
-a touch interface with a clock face, brightness, system information, the text
-console and restart, takes the time from the clock's own time chip, and gives a
-root shell over the USB cable. It has only run for minutes at a time so far.
-
-Wi-Fi (image 6) works on the clock when started by hand: it joined a 2.4 GHz WPA2
-network and reached the internet without losing a packet in a short test. Starting
-it automatically has not been tried on the clock yet.
+**Status (2026-12-24): all six images below work on a real clock.** Alpine Linux
+runs on all four CPU cores with 980 MiB of RAM and starts in under a second. It has
+a touch interface with a clock face, brightness, Wi-Fi, system information, the
+text console and restart. It takes the time from the clock's own time chip, gives a
+root shell over the USB cable, and is on Wi-Fi about two seconds after the start;
+networks are joined with an on-screen keyboard. The longest run so far is 23
+minutes.
 
 ## Approach
 
