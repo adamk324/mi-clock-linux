@@ -11,6 +11,10 @@ root shell over the USB cable, and has Wi-Fi ready about two seconds after the s
 networks are joined with an on-screen keyboard. The longest run so far is 23
 minutes.
 
+**Updates:** *Info*, then *Update* on the clock installs the newest build of GitHub
+Actions over Wi-Fi. The new kernel starts from the running one, so nothing is
+stored; the Wi-Fi login comes along. This has worked on the clock (build 19 to 20).
+
 ## Approach
 
 It starts from what an earlier project,
@@ -34,7 +38,9 @@ at a time, and the log is on the clock's screen from the first moment:
 | 5 | backlight, real-time clock and the touch interface (`ui/`) | `clock-ui.dtb` |
 | 6 | Wi-Fi | `clock-wifi.dtb` |
 
-The kernel has **no driver for the storage controller**, so it cannot change the clock's Android.
+The storage (eMMC) driver is a module that **nothing loads by itself**, so the
+clock's Android stays as it is. Loaded by hand and read-only, it works: 21 of 25
+partitions matched a backup, among them the 1.5 GB `super`.
 Add `--append checks` to `mkboot.py` to test the timer, memory and cores and to
 load the drivers one by one, and `--append memtest=4` to have the kernel test its
 RAM at start-up. Sound, Bluetooth, storage and graphics acceleration come
