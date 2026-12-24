@@ -3,6 +3,7 @@
 #   clock-sound start         loads the drivers and connects the speaker
 #   clock-sound volume <n>    sets the volume, 0 to 15 (2 dB a step)
 #   clock-sound test          plays a short, quiet tone
+#   clock-sound play <file>   plays a .wav file
 # Needs alsa-utils, which the installed system fetches by itself.
 fail() { echo "$1"; exit 1; }
 set_to() { amixer -q -c 0 cset "name=$1" "$2" > /dev/null || fail "No sound control \"$1\""; }
@@ -12,6 +13,7 @@ amp() { set_to "Ext Spk Amp Switch" "$1"; }	# pin 51; off when nothing plays
 volume() {
 	[ "$1" -ge 0 ] 2>/dev/null && [ "$1" -le 15 ] || fail "The volume goes from 0 to 15"
 	set_to "Voice Amp Playback Volume" "$1"
+	mkdir -p /etc/clock && echo "$1" > /etc/clock/volume
 }
 
 case $1 in
@@ -21,7 +23,7 @@ start)
 	done
 	i=0; until [ -e /dev/snd/controlC0 ] || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
 	[ -e /dev/snd/controlC0 ] || fail "There is no sound card"
-	volume 3		# -12 dB
+	volume "$(cat /etc/clock/volume 2>/dev/null || echo 3)"	# 3: -12 dB
 	# Music stream -> digital audio -> codec's line output -> amplifier
 	set_to "O03 I05 Switch" on
 	set_to "O04 I06 Switch" on
@@ -40,5 +42,13 @@ test)	# 1 s of 440 Hz at 1/16 of full scale, with soft ends
 	amp off
 	[ $played = 0 ] || fail "The tone could not be played"
 	;;
-*)	sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1 ;;
+play)
+	[ -r "$2" ] || fail "There is no file $2"
+	amp on
+	trap 'amp off; exit 1' INT TERM
+	aplay -q -D plughw:0,0 "$2"; played=$?
+	amp off
+	[ $played = 0 ] || fail "The file could not be played"
+	;;
+*)	sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

@@ -27,6 +27,10 @@ over the USB cable. `apk add htop` installs a program, `apk search`, `apk del` a
 `apk upgrade` find, remove and update them. Programs run as text in that window; there is
 no desktop yet. Close it before you use the other tools here: they share the connection.
 
+**Sound:** the speaker works (the microphones are left off). On the clock, `/clock-sound test`
+plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
+the volume, from 0 to 15. The amplifier is only on while it plays, so use this script.
+
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
 and your firmware in `recovery` (both volume buttons at power-on).
@@ -65,8 +69,7 @@ Android stays as it is. Reading was checked first: 21 of 25
 partitions matched a backup, among them the 1.5 GB `super`.
 Add `--append checks` to `mkboot.py` to test the timer, memory and cores and to
 load the drivers one by one, and `--append memtest=4` to have the kernel test its
-RAM at start-up. Sound, Bluetooth, storage and graphics acceleration come
-later.
+RAM at start-up. Bluetooth and graphics acceleration come later.
 
 ## Build
 

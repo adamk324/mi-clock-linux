@@ -149,6 +149,10 @@ if device backlight || word load-ui-drivers; then
 	load Interface rtc-mt6397 pwm-mtk-disp pwm_bl
 fi
 
+# The speaker. A clock that has just been updated may still have to fetch the tools.
+sound() { [ ! -x /usr/bin/amixer ] || /clock-sound start > /run/sound.log 2>&1; }
+if device sound; then sound & fi
+
 # Wi-Fi takes a few seconds, so it starts in the background.
 if device soc/consys@18070000; then
 	(
@@ -160,6 +164,7 @@ if device soc/consys@18070000; then
 		# (packages-disk).
 		if [ -e /etc/clock/installed ] && ! cat /packages /packages-disk | cmp -s - /etc/clock/packages; then
 			apk add $(cat /packages /packages-disk) && cat /packages /packages-disk > /etc/clock/packages
+			! device sound || sound
 		fi
 		# Look for updates a minute later, then every 6 hours. The interface shows it.
 		sleep 60
