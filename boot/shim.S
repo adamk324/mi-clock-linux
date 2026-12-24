@@ -13,7 +13,7 @@
 #define FB	0x7f2c0000
 #define FB_SIZE	0x700000		// all of LK's framebuffer memory
 #define FB_PX	(480 * 800)		// a8r8g8b8; the panel blends by alpha
-#define OVL	0x14007000		// display overlay engine
+#define OVL_ADDR 0x14007f40		// display overlay engine: address of layer 0, 1, 2 ...
 #define WDT	0x10007000
 #define WDT_OFF	0x22000000		// key 0x22, enable bit clear
 
@@ -48,37 +48,24 @@ _start:
 	dsb	sy
 
 #ifndef QEMU
-	// LK draws its messages in pictures of their own, placed after the panel's
-	// in its framebuffer memory. Zero them: alpha 0 is transparent. Turning a
-	// layer off instead garbled the panel. Registers need 32-bit accesses.
-	ldr	x0, =OVL
-	ldr	w1, [x0, #0x2c]			// OVL_SRC_CON: bit n = layer n on
+	// LK leaves three full-screen layers on: its picture, and two on top with
+	// its messages. Where it puts them depends on how the clock was started: on
+	// a normal start the first is at 0x7f1c0000, otherwise at FB. So move them:
+	// the first to our picture, the others to cleared memory after it (alpha 0
+	// is transparent). Turning them off instead garbled the panel. Registers
+	// need 32-bit accesses.
 	ldr	x8, =(FB + FB_PX * 4)
 	ldr	x9, =(FB + FB_SIZE)
-	mov	x3, #0
-2:	lsr	w4, w1, w3
-	tbz	w4, #0, 4f
-	add	x5, x0, x3, lsl #5
-	ldr	w6, [x5, #0xf40]		// layer address
-	ldr	w10, [x5, #0x38]		// height << 16 | width
-	lsr	w10, w10, #16
-	ldr	w11, [x5, #0x44]		// bytes per row
-	and	w11, w11, #0xffff
-	umaddl	x10, w10, w11, x6
-	cmp	x6, x8
-	b.lo	4f				// the panel's own picture
-	cmp	x10, x9
-	b.hi	4f				// not all in LK's memory
-	orr	x11, x6, x10
-	tst	x11, #3
-	b.ne	4f
-3:	cmp	x6, x10
-	b.hs	4f
-	str	wzr, [x6], #4
-	b	3b
-4:	add	x3, x3, #1
-	cmp	x3, #4
+	mov	x0, x8
+2:	stp	xzr, xzr, [x0], #16
+	cmp	x0, x9
 	b.lo	2b
+	dsb	sy
+	ldr	x0, =OVL_ADDR
+	ldr	w1, =FB
+	str	w1, [x0]
+	str	w8, [x0, #0x20]
+	str	w8, [x0, #0x40]
 	dsb	sy
 #endif
 	mov	x0, x20
