@@ -29,7 +29,8 @@ no desktop yet. Close it before you use the other tools here: they share the con
 
 **Sound:** the speaker works (the microphones are left off). On the clock, `/clock-sound test`
 plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
-the volume, from 0 to 15. The amplifier is only on while it plays, so use this script.
+the volume, from 0 to 15. Other programs play through ALSA's
+default device, several at a time; the amplifier is only on while something plays.
 The volume can also be set with the clock's volume buttons and under **Settings**.
 
 **Clock faces:** swipe left or right on the clock for the next face (digital, analog, words,
