@@ -51,6 +51,31 @@ sed -i 's/tm->tm_year = data\[RTC_OFFSET_YEAR\];/tm->tm_year = data[RTC_OFFSET_Y
 [ "$(grep -c ') + 68;\|\] + 68;\|tm_year - 68\|mktime64(1968, 1, 1\|mktime64(2095' $rtc)" = 6 ] &&
   ! grep -q 'start_time' $rtc || { echo "RTC edit failed"; exit 1; }
 
+# The GPU driver starts the GPU's own (MIPS) processor only where physical addresses
+# have more than 32 bits. Here they have 32: then the processor wants the physical
+# address of its registers. (Imagination's own driver does it like this, under the
+# MIT licence. Its second special case is memory at 0x1fc00000, which we do not have.)
+python3 - drivers/gpu/drm/imagination/pvr_fw_mips.c <<'P'
+import sys
+s = open(sys.argv[1]).read()
+for old, new in (
+    ("""	/* Currently MIPS FW only supported with physical bus width > 32 bits. */
+	if (WARN_ON(phys_bus_width <= 32))
+		return -EINVAL;
+
+""", ""),
+    ("""		       (ROGUE_MIPSFW_REGISTERS_VIRTUAL_BASE >>
+""", """		       ((phys_bus_width > 32 ? ROGUE_MIPSFW_REGISTERS_VIRTUAL_BASE :
+			 (u32)pvr_dev->regs_resource->start) >>
+"""),
+    ("""		WARN_ON(phys_bus_width != 36);
+
+""", "")):
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+open(sys.argv[1], "w").write(s)
+P
+
 python3 "$here/port-wifi.py" .
 
 make -s O="$work/obj" KCONFIG_ALLCONFIG="$here/clock.config" allnoconfig

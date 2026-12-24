@@ -117,3 +117,7 @@ with open(os.path.join(BASE, "Makefile"), encoding="utf-8", newline="") as f:
 with open(os.path.join(BASE, "Makefile"), "w", encoding="utf-8", newline="") as f:
     f.write("subdir-ccflags-y += -include $(srctree)/drivers/misc/mediatek/include/port-7.4.h\n" + makefile)
 print("Wi-Fi driver adapted")
+
+# "Bluetooth over Wi-Fi" takes the device number of graphics cards (226), and then
+# Linux's own graphics cannot start. Give it one that is free for local use.
+edit(GEN2 + "gl_bow.c", ("MKDEV(226, 0)", "MKDEV(240, 0)", 1))
