@@ -32,8 +32,13 @@ else
 	xhost +si:localuser:web || fail "No access to the desktop"
 	screen="DISPLAY=${DISPLAY:-:0} LIBGL_ALWAYS_SOFTWARE=1"
 fi
-cd /home/web || exit 1
-# shellcheck disable=SC2086
-exec su -s /bin/sh web -c 'exec "$@"' sh env -i HOME=/home/web USER=web LOGNAME=web SHELL=/bin/sh \
-	PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ="$TZ" XDG_RUNTIME_DIR=/run/web XDG_CURRENT_DESKTOP="$XDG_CURRENT_DESKTOP" \
-	$screen dbus-run-session -- "$@"
+# busybox's su takes options of the command for its own, so give it a file
+quoted() { for x; do printf "'%s' " "$(printf %s "$x" | sed "s/'/'\\\\''/g")"; done; }
+{
+	echo "cd /home/web || exit 1"
+	# shellcheck disable=SC2086
+	echo "exec env -i $(quoted HOME=/home/web USER=web LOGNAME=web SHELL=/bin/sh PATH=/usr/local/bin:/usr/bin:/bin \
+		LANG=C.UTF-8 TZ="$TZ" XDG_RUNTIME_DIR=/run/web XDG_CURRENT_DESKTOP="$XDG_CURRENT_DESKTOP" $screen dbus-run-session -- "$@")"
+} > /run/clock-browser
+chmod 644 /run/clock-browser
+exec su -s /bin/sh web /run/clock-browser

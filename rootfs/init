@@ -196,7 +196,8 @@ if word test-boot-update; then /clock-update install; echo "update: $?"; fi
 if word test-report; then
 	n=$(($(cat /root/starts 2>/dev/null || echo 0) + 1)); echo $n > /root/starts
 	echo "report: build $(cat /version) root $(awk '$2 == "/" {print $1, $3}' /proc/mounts | tail -n 1) starts $n"
-	sleep 2; echo "report: swap $(awk 'NR == 2 {print $1, $3 / 1024 " MB"}' /proc/swaps) sandbox $(ls /proc/self/ns | tr '\n' ' ')$(ls /proc/sys/kernel/seccomp)"
+	i=0; until grep -q zram /proc/swaps || [ $i = 20 ]; do sleep 0.5; i=$((i + 1)); done
+	echo "report: swap $(awk 'NR == 2 {print $1, $3 / 1024 " MB"}' /proc/swaps) sandbox $(ls /proc/self/ns | tr '\n' ' ')$(ls /proc/sys/kernel/seccomp)"
 	echo "report: disk $(cat /run/disk) modules $(ls /lib/modules) running $(uname -r)"
 	df -m / | tail -n 1; sync; reboot -f
 fi
