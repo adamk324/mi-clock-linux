@@ -20,7 +20,7 @@ from mkboot import CMDLINE, ROOT, build_blob, read, system
 kdir = os.path.join(ROOT, "out", "kernel")
 files = {
     "Image": read(kdir, "Image"),
-    "clock.dtb": read(kdir, "clock-disk.dtb"),
+    "clock.dtb": read(kdir, "clock-sound.dtb"),
     "initramfs.cpio": read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio") + system(kdir),
     "cmdline": CMDLINE.encode() + b"\n",
     "version": read(kdir, "version"),

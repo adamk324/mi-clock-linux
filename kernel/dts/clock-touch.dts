@@ -43,7 +43,7 @@
 			};
 		};
 
-		pwrap@1000f000 {
+		pwrap: pwrap@1000f000 {
 			compatible = "mediatek,mt8516-pwrap";
 			reg = <0 0x1000f000 0 0x1000>;
 			reg-names = "pwrap";
