@@ -119,7 +119,7 @@ pvr_dump_hwr_info(struct pvr_device *pvr_dev)
 	struct rogue_fwif_hwrinfobuf *buf;
 	static u32 seen;
 
-	buf = pvr_fw_object_vmap(pvr_dev->fw_dev.fw_mem.hwrinfobuf_obj);
+	buf = pvr_fw_object_vmap(pvr_dev->fw_dev.mem.hwrinfobuf_obj);
 	if (IS_ERR(buf))
 		return;
 	for (u32 i = 0; i < ROGUE_FWIF_HWINFO_MAX; i++) {
@@ -133,7 +133,7 @@ pvr_dump_hwr_info(struct pvr_device *pvr_dev)
 			 h->hwr_data.bif_info.pc_address);
 	}
 	seen = buf->hwr_counter;
-	pvr_fw_object_vunmap(pvr_dev->fw_dev.fw_mem.hwrinfobuf_obj);
+	pvr_fw_object_vunmap(pvr_dev->fw_dev.mem.hwrinfobuf_obj);
 }
 
 """ + s[at:]
