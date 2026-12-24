@@ -56,4 +56,19 @@ GPU draws straight into that memory. `kernel/dts/clock-gpu.dts` has it too; no i
 The GPU is small. The same scene took it 28.5 ms while its colours were calculated for every
 pixel instead of every corner.
 
-Still missing: the desktop on it.
+## The desktop
+
+`desktop.sh run` shows LXQt with the GPU: its panel and programs run under labwc (Wayland),
+which puts the windows together with OpenGL and turns the picture for the panel. Needs the
+packages `labwc wlr-randr seatd swaybg`, libudev-zero's library in `/root/gpu/lib` (there is no
+udevd), and `gbm-display.c` as `/root/gpu/gbm-display.so`: the display chip needs a picture in
+one unbroken piece of memory, which the GPU's driver does not give, so labwc gets it from the
+display driver.
+
+- The clock's face comes back when labwc ends. The drivers stay loaded; idle, they take about
+  2 MB.
+- labwc's Vulkan drawing (`WLR_RENDERER=vulkan`) looks fast, but causes GPU faults whenever a
+  window moves. OpenGL causes none.
+- Moving a 600x400 window: 52 pictures a second (the panel shows 55.6). With a full-screen
+  picture as the background, `/root/background.jpg` or `.png`: 27.5. The GPU is at its limit.
+- Not there yet: the panel's tray (X11 only), and "Leave" in the menu is not tried.
