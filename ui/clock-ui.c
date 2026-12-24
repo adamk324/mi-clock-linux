@@ -74,8 +74,22 @@ static void put(int x, int y, uint32_t c, int a)
 /* Filled rectangle with round corners; the edge is smoothed. */
 static void box(int x, int y, int w, int h, int r, uint32_t c)
 {
+	/* All but the corners is plain: fill it in one go, along the rows of memory. */
+	for (int i = 0; i < w; i++) {
+		int side = i < r || i >= w - r, x1 = x + i;
+		int from = y + (side ? r : 0), to = y + h - (side ? r : 0);
+
+		if (x1 < 0 || x1 >= W)
+			continue;
+		for (int k = from < 0 ? 0 : from; k < to && k < H; k++)
+			back[W - 1 - x1][k] = c;
+	}
 	for (int j = 0; j < h; j++)
 		for (int i = 0; i < w; i++) {
+			if (j >= r && j < h - r)
+				break;
+			if (i == r && w > 2 * r)
+				i = w - r;
 			int dx = i < r ? 2 * (r - i) - 1 : i >= w - r ? 2 * (i - w + r) + 1 : 0;
 			int dy = j < r ? 2 * (r - j) - 1 : j >= h - r ? 2 * (j - h + r) + 1 : 0;
 			int a = 255;
@@ -583,6 +597,16 @@ static void bt_read(void)
 	char s[256];
 	FILE *f = fopen(BT "now", "r");
 	int on = !access(BT "ready", F_OK);
+	static struct timespec last;
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	if (last.tv_sec && (t.tv_sec - last.tv_sec) * 1000 + (t.tv_nsec - last.tv_nsec) / 1000000 < 300) {
+		if (f)
+			fclose(f);
+		return;
+	}
+	last = t;
 
 	if (on != bt_on || time(NULL) > bt_since + 40)
 		bt_busy = 0;
@@ -1308,6 +1332,13 @@ static void draw_volume(void)
 		box(220, 88, 360 * volume / LOUDEST, 14, 7, ACCENT);
 }
 
+static void draw_menu(void)
+{
+	box(-24, 0, 350, H, 24, 0x14161a);
+	box(312, 14, 5, H - 28, 2, CARD);		/* the scroll bar */
+	box(312, 14 + (H - 28) * menu_at / (MENU_END + H), 5, (H - 28) * H / (MENU_END + H), 2, GREY);
+}
+
 static void draw(int all)
 {
 	char s[64];
@@ -1336,7 +1367,15 @@ static void draw(int all)
 
 	switch (now) {
 	case HOME:
-	case MENU:
+	case MENU: {
+		static uint32_t behind[W][H];	/* the menu's background, for a second */
+		static time_t made;
+
+		if (now == MENU && made == time(NULL)) {
+			memcpy(back, behind, sizeof(back));
+			draw_menu();
+			break;
+		}
 		draw_face(face);
 		dbm = link_signal();
 		if (dbm && face != NIGHT)
@@ -1350,10 +1389,11 @@ static void draw(int all)
 		for (int i = 0; i < W; i++)	/* the face goes into the background */
 			for (int j = 0; j < H; j++)
 				back[i][j] = back[i][j] >> 2 & 0x3f3f3f;
-		box(-24, 0, 350, H, 24, 0x14161a);
-		box(312, 14, 5, H - 28, 2, CARD);		/* the scroll bar */
-		box(312, 14 + (H - 28) * menu_at / (MENU_END + H), 5, (H - 28) * H / (MENU_END + H), 2, GREY);
+		memcpy(behind, back, sizeof(back));
+		made = time(NULL);
+		draw_menu();
 		break;
+	}
 	case FACES:
 		draw_faces();
 		break;
@@ -1757,7 +1797,7 @@ int main(int argc, char **argv)
 	const char *input = argc > 1 ? argv[1] : "/dev/input/event0";
 	struct fb_var_screeninfo v;
 	struct fb_fix_screeninfo fix;
-	int in = -1, fd, x = 0, y = 0, down = 0, was = 0;
+	int in = -1, fd, x = 0, y = 0, down = 0, was = 0, moves;
 	char s[32];
 
 	tty = open("/dev/tty0", O_RDWR);
@@ -1843,6 +1883,7 @@ int main(int argc, char **argv)
 			sleep(1);
 			continue;
 		}
+		moves = 0;
 		for (int i = 0; i < n / (int)sizeof(e[0]); i++) {
 			if (e[i].type == EV_ABS && e[i].code == ABS_X)
 				x = e[i].value;
@@ -1853,10 +1894,13 @@ int main(int argc, char **argv)
 			else if (e[i].type == EV_KEY && e[i].value == 1)	/* QEMU sends them here */
 				key(e[i].code);
 			else if (e[i].type == EV_SYN && e[i].code == SYN_REPORT) {
-				if (down || was)
+				if (down != was)
 					finger(down - was, x, y);
+				moves = down && down == was;
 				was = down;
 			}
 		}
+		if (moves)		/* the last of the movements that came together */
+			finger(0, x, y);
 	}
 }
