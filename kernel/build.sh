@@ -58,10 +58,9 @@ while read -r want; do
   grep -qxF -- "$want" "$work/obj/.config" || { echo "not applied: $want"; bad=1; }
 done < <(grep '^CONFIG_' "$here/clock.config")
 [ $bad = 0 ] || exit 1
-# CONFIG_MMC alone is only library code. The clock's Android is out of reach as
-# long as there is no driver for the eMMC controller and none for block devices.
-if grep -E '^CONFIG_(MMC_(MTK|BLOCK|TEST|[A-Z]*SDHCI|SDHCI|ARMMMCI|SPI|DW)[A-Z_]*|MTD|SCSI|BLK_DEV_NVME)=' "$work/obj/.config"; then
-  echo "a disk driver is enabled"; exit 1
+# The storage drivers must stay modules, so that only a deliberate step loads them.
+if grep -E '^CONFIG_(MMC_MTK|MMC_BLOCK|MTD|SCSI|BLK_DEV_NVME)=y' "$work/obj/.config"; then
+  echo "a disk driver is built in"; exit 1
 fi
 
 dtbs=$(cd "$here/dts" && ls ./*.dts | sed 's|^\./|mediatek/|; s|dts$|dtb|')

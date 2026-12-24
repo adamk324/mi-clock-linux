@@ -89,7 +89,9 @@ def main():
         chosen = tree.child("chosen")
         cells = {"#address-cells": struct.pack(">I", 2), "#size-cells": struct.pack(">I", 2)}
         chosen.props.update(cells, ranges=b"")
-        chosen.props.pop("stdout-path", None)
+        # kexec refuses a kaslr-seed; the clock's device tree has none.
+        for name in ("stdout-path", "kaslr-seed", "rng-seed"):
+            chosen.props.pop(name, None)
         chosen.children.append(clock.child("chosen").child("framebuffer@7f2c0000"))
 
         initrd = read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio") + system(kdir) + personal()

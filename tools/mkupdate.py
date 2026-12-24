@@ -18,7 +18,7 @@ from mkboot import CMDLINE, ROOT, read, system
 kdir = os.path.join(ROOT, "out", "kernel")
 files = {
     "Image": read(kdir, "Image"),
-    "clock.dtb": read(kdir, "clock-wifi.dtb"),
+    "clock.dtb": read(kdir, "clock-disk.dtb"),
     "initramfs.cpio": read(kdir, "rootfs.cpio") + read(kdir, "modules.cpio") + system(kdir),
     "cmdline": CMDLINE.encode() + b"\n",
     "version": read(kdir, "version"),
