@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * clock-sound.dts plus the GPU, a PowerVR GE8300 (22.40.54.30). An experiment: no
+ * image or update uses this file. The address, interrupt and clocks are the ones of
+ * Android's device tree ("clark"); the power domains are the ones of mt8167.dtsi.
+ */
+#include "clock-sound.dts"
+
+/ {
+	model = "Xiaomi Mi Smart Clock (GPU test)";
+
+	soc {
+		syscon@10006000 {
+			power-controller {
+				power-domain@MT8167_POWER_DOMAIN_MFG_ASYNC {
+					reg = <MT8167_POWER_DOMAIN_MFG_ASYNC>;
+					clocks = <&topckgen CLK_TOP_RG_AXI_MFG>,
+						 <&topckgen CLK_TOP_RG_SLOW_MFG>;
+					clock-names = "axi_mfg", "mfg";
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#power-domain-cells = <1>;
+					mediatek,infracfg = <&infracfg>;
+
+					power-domain@MT8167_POWER_DOMAIN_MFG_2D {
+						reg = <MT8167_POWER_DOMAIN_MFG_2D>;
+						#address-cells = <1>;
+						#size-cells = <0>;
+						#power-domain-cells = <1>;
+
+						power-domain@MT8167_POWER_DOMAIN_MFG {
+							reg = <MT8167_POWER_DOMAIN_MFG>;
+							#power-domain-cells = <0>;
+							mediatek,infracfg = <&infracfg>;
+						};
+					};
+				};
+			};
+		};
+
+		mfgcfg: clock-controller@13ffe000 {
+			compatible = "mediatek,mt8167-mfgcfg", "syscon";
+			reg = <0 0x13ffe000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		gpu@13000000 {
+			compatible = "mediatek,mt8167-gpu", "img,img-rogue";
+			reg = <0 0x13000000 0 0x80000>;
+			interrupts = <GIC_SPI 185 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&mfgcfg CLK_MFG_BG3D>, <&mfgcfg CLK_MFG_BMEM>, <&mfgcfg CLK_MFG_BAXI>;
+			clock-names = "core", "mem", "sys";
+			power-domains = <&spm MT8167_POWER_DOMAIN_MFG>;
+		};
+	};
+};
