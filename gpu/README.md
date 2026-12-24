@@ -23,5 +23,21 @@ the same result to the last pixel. Nothing it draws reaches the screen yet.
 
       modprobe powervr exp_hw_support=1 gpuid=22.67.54.30
 
-Still missing: a way for its pictures onto the screen, which has no DRM driver here, and
-tests with anything bigger than a triangle.
+## OpenGL
+
+Alpine's own Mesa (25.1.9) runs OpenGL ES on top of the Vulkan driver, through Zink. `gl.c`
+draws four scenes of 800x480 in memory; `gl.sh cpu|gpu` picks who does it. Measured on the
+clock on 2026-12-24, waiting for each picture to be finished:
+
+| Scene | Processor (4 cores) | GPU | Processor time per picture, processor / GPU |
+|---|---|---|---|
+| Clear | 1486 a second | 393 a second | 1.6 / 0.8 ms |
+| Triangle | 359 | 362 | 9.4 / 0.9 ms |
+| One full picture | 81 | 211 | 47 / 0.9 ms |
+| Eight half see-through windows | 25 | 65 | 152 / 1.2 ms |
+
+Twelve runs in a row gave the same picture and no GPU errors. Zink warns that the driver
+lacks `fillModeNonSolid` (drawing outlines only).
+
+Still missing: a way for the pictures onto the screen, which has no DRM driver here. Copying
+them there would cost some of this speed. No real program has been tried yet.
