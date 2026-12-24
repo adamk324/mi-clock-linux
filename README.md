@@ -30,6 +30,7 @@ no desktop yet. Close it before you use the other tools here: they share the con
 **Sound:** the speaker works (the microphones are left off). On the clock, `/clock-sound test`
 plays a quiet tone, `/clock-sound play music.wav` a file, and `/clock-sound volume 6` sets
 the volume, from 0 to 15. The amplifier is only on while it plays, so use this script.
+The volume can also be set with the clock's volume buttons and under **Settings**.
 
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
