@@ -196,6 +196,7 @@ run)
 	chmod +x $run/session
 	cd /root && xinit $run/session -- /usr/bin/Xorg :0 vt1 -keeptty -novtswitch -sharevts -nolisten tcp \
 		-config $run/xorg.conf -logfile $run/xorg.log > $run/session.log 2>&1
+	dd if=/dev/zero of=/dev/fb0 bs=1920 count=800 2>/dev/null	# not a bit of the desktop stays
 	kill $pad 2>/dev/null; wait $pad 2>/dev/null
 	stopped=; [ ! -e $run/stopped ] || stopped=1
 	cp $run/xorg.log $run/session.log /tmp/ 2>/dev/null; rm -rf $run
@@ -203,8 +204,13 @@ run)
 	[ -n "$stopped" ] || [ $(($(cut -d. -f1 /proc/uptime) - began)) -gt 10 ] || fail "$name did not start"
 	;;
 stop)
+	[ -e $run/on ] || ! pidof Xorg > /dev/null || killall -9 Xorg
 	[ -e $run/on ] || exit 0
-	touch $run/stopped; pkill -x Xorg
+	touch $run/stopped; killall Xorg 2>/dev/null
+	# Two programs must never draw on the screen at once, so make sure it is gone.
+	i=0; while pidof Xorg > /dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+	killall -9 Xorg 2>/dev/null
+	i=0; while [ -e $run/on ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 	;;
 keyboard)
 	if [ -e $run/keyboard ]; then rm -f $run/keyboard; else touch $run/keyboard; fi

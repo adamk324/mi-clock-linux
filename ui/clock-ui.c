@@ -841,6 +841,15 @@ static void button(int x, int y, int w, int h, const char *label, int act)
 	snprintf(b->label, sizeof(b->label), "%s", label);
 }
 
+/* The menu is longer than the screen: slide to see the rest. */
+static const struct { const char *label; int act; } menu_items[] = {
+	{ "Clock face", GO_FACES }, { "Settings", GO_LIGHTS }, { "Wi-Fi", GO_WIFI }, { "Bluetooth", GO_BLUETOOTH },
+	{ "Desktop", GO_DESKTOP }, { "Info", GO_INFO }, { "Console", GO_CONSOLE }, { "Restart", GO_RESTART } };
+#define MENU_ITEMS ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
+#define MENU_STEP 78
+#define MENU_END (16 + MENU_ITEMS * MENU_STEP - H)	/* the last position */
+static int menu_at;			/* how far it has been slid */
+
 static const char *const keys[4][3] = {
 	{ "qwertyuiop", "asdfghjkl", "zxcvbnm" },
 	{ "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" },
@@ -858,14 +867,8 @@ static void layout(void)
 			button(590, 0, 110, 110, "", GO_SONG);
 		break;
 	case MENU:
-		button(12, 8, 300, 54, "Clock face", GO_FACES);
-		button(12, 66, 300, 54, "Settings", GO_LIGHTS);
-		button(12, 124, 300, 54, "Wi-Fi", GO_WIFI);
-		button(12, 182, 300, 54, "Bluetooth", GO_BLUETOOTH);
-		button(12, 240, 300, 54, "Desktop", GO_DESKTOP);
-		button(12, 298, 300, 54, "Info", GO_INFO);
-		button(12, 356, 300, 54, "Console", GO_CONSOLE);
-		button(12, 414, 300, 54, "Restart", GO_RESTART);
+		for (int i = 0; i < MENU_ITEMS; i++)
+			button(12, 12 + i * MENU_STEP - menu_at, 292, MENU_STEP - 8, menu_items[i].label, menu_items[i].act);
 		button(340, 0, 460, 480, "", GO_HOME);	/* beside it: close */
 		break;
 	case DESKTOP:
@@ -1347,7 +1350,9 @@ static void draw(int all)
 		for (int i = 0; i < W; i++)	/* the face goes into the background */
 			for (int j = 0; j < H; j++)
 				back[i][j] = back[i][j] >> 2 & 0x3f3f3f;
-		box(-24, 0, 348, H, 24, 0x14161a);
+		box(-24, 0, 350, H, 24, 0x14161a);
+		box(312, 14, 5, H - 28, 2, CARD);		/* the scroll bar */
+		box(312, 14 + (H - 28) * menu_at / (MENU_END + H), 5, (H - 28) * H / (MENU_END + H), 2, GREY);
 		break;
 	case FACES:
 		draw_faces();
@@ -1410,9 +1415,11 @@ static void draw(int all)
 	if (now == SONG)
 		draw_song_buttons();
 	/* An update: a dot on the menu icon, then on Info, then on Update */
-	if (((now == HOME && face != NIGHT) || now == MENU || now == INFO) && update_waiting())
-		box(now == HOME ? 82 : now == MENU ? 278 : can_install() ? 482 : 602,
-		    now == HOME ? 30 : now == MENU ? 318 : 386, 14, 14, 7, ACCENT);
+	if (((now == HOME && face != NIGHT) || now == INFO) && update_waiting())
+		box(now == HOME ? 82 : can_install() ? 482 : 602, now == HOME ? 30 : 386, 14, 14, 7, ACCENT);
+	for (int i = 0; now == MENU && i < MENU_ITEMS; i++)
+		if (menu_items[i].act == GO_INFO && update_waiting())
+			box(272, 12 + i * MENU_STEP - menu_at + 28, 14, 14, 7, ACCENT);
 	if (time(NULL) < volume_until && now != LIGHTS)
 		draw_volume();
 	if (dark && light_max <= 0)	/* no light to turn off */
@@ -1543,6 +1550,7 @@ static void act(int a)
 	switch (a) {
 	case GO_MENU:
 		menu_until = time(NULL) + 20;
+		menu_at = 0;
 		now = MENU;
 		break;
 	case GO_FACES: now = FACES; break;
@@ -1629,7 +1637,7 @@ static void act(int a)
 /* what: 1 down, 0 moved, -1 up */
 static void finger(int what, int x, int y)
 {
-	static int leaving, waking, from_x, from_y;
+	static int leaving, waking, from_x, from_y, from_at, sliding;
 
 	if (dark && what == 1) {	/* this touch only turns the screen on */
 		waking = 1;
@@ -1657,6 +1665,17 @@ static void finger(int what, int x, int y)
 		held = hit(x, y);
 		from_x = x;
 		from_y = y;
+		from_at = menu_at;
+		sliding = 0;
+	}
+	if (now == MENU && from_x < 330 && (sliding || abs(y - from_y) > 14)) {
+		sliding = 1;			/* the menu follows the finger; nothing is chosen */
+		held = NULL;
+		menu_at = from_at + from_y - y;
+		menu_at = menu_at < 0 ? 0 : menu_at > MENU_END ? MENU_END : menu_at;
+		menu_until = time(NULL) + 20;
+		draw(0);
+		return;
 	}
 	if (now == HOME && what == -1 && abs(x - from_x) > 120 && abs(y - from_y) < 120) {
 		held = NULL;		/* a swipe: the next face, or the one before */

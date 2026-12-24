@@ -272,6 +272,7 @@ echo 4 > /proc/sys/kernel/printk
 if [ -x /clock-ui ] && { [ -e $input ] || word ui-taps; }; then
 	(
 		while :; do
+			/clock-desktop stop > /dev/null 2>&1	# if the interface stopped behind it
 			/clock-ui $input
 			/clock-ui --text; echo "the interface stopped; starting it again"; sleep 2
 		done
