@@ -110,25 +110,31 @@ def boot_image(payload, stock):
     magic, ksize, _, rsize, raddr, ssize, saddr, tags, page, version, osver = f
     if magic != b"ANDROID!" or version != 2:
         raise SystemExit("the stock boot.img must be an Android boot image, version 2")
-    dtbo_size, = struct.unpack_from("<I", stock, 1632)
+    dtbo_size, dtbo_at = struct.unpack_from("<IQ", stock, 1632)
     dtb_size, = struct.unpack_from("<I", stock, 1648)
-    at = page + sum(align(n, page) for n in (ksize, rsize, ssize, dtbo_size))
+    at = page + sum(align(n, page) for n in (ksize, rsize, ssize))
+    dtbo = stock[at:at + dtbo_size]                 # only recovery images have one
+    at += align(dtbo_size, page)
     dtb = stock[at:at + dtb_size]
+    # Linux finds its initramfs in the payload. LK only wants to see some ramdisk
+    # when it starts an image from storage; it stops with an assertion without one.
+    ramdisk = gzip.compress(Cpio().finish(), mtime=0).ljust(page, b"\0")
 
     sha = hashlib.sha1()
-    for part in (payload, b"", b"", b"", dtb):      # kernel, ramdisk, second, dtbo, dtb
+    for part in (payload, ramdisk, b"", dtbo, dtb):         # kernel, ramdisk, second, dtbo, dtb
         sha.update(part + struct.pack("<I", len(part)))
-    head = struct.pack("<8s10I", magic, len(payload), BLOB, 0, raddr, 0, saddr,
+    head = struct.pack("<8s10I", magic, len(payload), BLOB, len(ramdisk), raddr, 0, saddr,
                        tags, page, 2, osver)
     head += bytes(16) + b"bootopt=64S3,32N2,64N2".ljust(512, b"\0")   # last 64: AArch64
     head += sha.digest().ljust(32, b"\0") + bytes(1024)
-    head += struct.pack("<IQIIQ", 0, 0, 1660, len(dtb), tags)
-    return b"".join(p + bytes(-len(p) % page) for p in (head, payload, dtb))
+    dtbo_at = page + align(len(payload), page) + len(ramdisk) if dtbo else 0
+    head += struct.pack("<IQIIQ", dtbo_size, dtbo_at, 1660, len(dtb), tags)
+    return b"".join(p + bytes(-len(p) % page) for p in (head, payload, ramdisk, dtbo, dtb))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--stock", required=True, help="your clock's own boot.img")
+    ap.add_argument("--stock", required=True, help="your clock's own boot.img, or recovery.img to make an image for that partition")
     ap.add_argument("--kernel-dir", default=os.path.join(ROOT, "out", "kernel"))
     ap.add_argument("--dtb", default="clock-min.dtb")
     ap.add_argument("--append", default="", help="more kernel command line")
