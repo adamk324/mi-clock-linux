@@ -1,0 +1,115 @@
+#!/bin/sh
+# The clock's permanent storage. Linux uses the space of three of Android's
+# partitions as one disk, and starts from the boot partition:
+#
+#   clock-disk status               prints "installed", "possible" or "none"
+#   clock-disk open                 makes /dev/mapper/clock of the three
+#   clock-disk install              erases Android and installs Linux
+#   clock-disk write-boot <boot.gz> puts a new kernel and system into "boot"
+#
+# The partition table stays as it is. All other partitions (bootloader, secure
+# firmware, calibration, addresses, recovery) are locked against writing.
+use="super cache userdata"	# in this order, and next to each other
+label=clock-root
+
+say() { echo "$1"; }
+fail() { echo "$1"; exit 1; }
+
+part() {	# name -> /sys/class/block/<device>
+	for p in /sys/class/block/*; do
+		grep -qx "PARTNAME=$1" "$p/uevent" 2>/dev/null && { echo "$p"; return 0; }
+	done
+	return 1
+}
+
+known() {	# is this the storage of a clock, as we know it?
+	for n in lk tee1 nvram nvdata seccfg proinfo; do part $n > /dev/null || return 1; done
+	boot=$(part boot) && [ "$(cat "$boot/size")" = 32768 ] || return 1
+	next=; disk=
+	for n in $use; do
+		p=$(part $n) || return 1
+		[ -z "$next" ] || [ "$(cat "$p/start")" = "$next" ] || return 1
+		next=$(($(cat "$p/start") + $(cat "$p/size")))
+		d=$(readlink -f "$p/.."); [ -z "$disk" ] || [ "$disk" = "$d" ] || return 1; disk=$d
+	done
+}
+
+lock() {	# everything read-only, but for the names given
+	for p in /sys/class/block/*; do
+		n=$(sed -n 's/^PARTNAME=//p' "$p/uevent"); [ -n "$n" ] || continue
+		case " $* " in *" $n "*) blockdev --setrw "/dev/${p##*/}" ;; *) blockdev --setro "/dev/${p##*/}" ;; esac
+	done
+}
+
+installed() {	# the label of an ext4 file system at the start of "super"
+	[ "$(dd if="/dev/$(basename "$(part super)")" bs=1 skip=1144 count=10 2>/dev/null)" = $label ]
+}
+
+open_disk() {
+	[ ! -e /dev/mapper/clock ] || return 0
+	at=0
+	for n in $use; do
+		p=$(part $n); s=$(cat "$p/size"); s=$((s / 8 * 8))
+		echo "$at $s linear /dev/${p##*/} 0"; at=$((at + s))
+	done > /run/clock.table
+	dmsetup create clock /run/clock.table > /dev/null 2>&1 && dmsetup mknodes clock 2>/dev/null
+	[ -e /dev/mapper/clock ]
+}
+
+write_boot() {	# payload
+	b=/dev/$(basename "$(part boot)")
+	/clock-boot "$b" "$1" /tmp/boot.img || return 1
+	size=$(wc -c < /tmp/boot.img)
+	blockdev --setrw "$b"
+	dd if=/tmp/boot.img of="$b" bs=1M conv=fsync 2>/dev/null; written=$?
+	blockdev --setro "$b"
+	echo 3 > /proc/sys/vm/drop_caches		# read it back from the storage itself
+	[ $written = 0 ] && head -c "$size" "$b" | cmp -s - /tmp/boot.img; same=$?
+	rm -f /tmp/boot.img
+	return $same
+}
+
+known || { [ "$1" = status ] && echo none; exit 1; }
+case $1 in
+status)
+	if installed; then echo installed; else echo possible; fi
+	;;
+open)
+	lock $use; open_disk || fail "Could not open the storage"
+	;;
+write-boot)
+	write_boot "$2" || fail "The new system could not be written"
+	;;
+install)
+	[ ! -e /etc/clock/installed ] || fail "Linux is already installed"
+	say "Downloading the system"
+	/clock-update fetch || exit 1
+	# Boot comes first: if the power fails before the end, the clock starts Linux
+	# from memory. That public image has no Wi-Fi firmware, so to try again, start
+	# the Linux in "recovery", which has it (both volume buttons at power-on).
+	say "Writing the system"
+	write_boot /tmp/update/boot.gz || fail "Writing failed. Do not restart; try again."
+	rm -rf /tmp/update
+	say "Erasing Android"
+	lock $use; open_disk || fail "Could not open the storage"
+	umount /disk 2>/dev/null
+	mke2fs -q -F -t ext4 -L clock-new -m 1 -E lazy_itable_init=0 /dev/mapper/clock > /tmp/mkfs.log 2>&1 ||
+		fail "Could not set up the storage: $(tail -n 1 /tmp/mkfs.log)"
+	mkdir -p /disk && mount -t ext4 -o noatime /dev/mapper/clock /disk || fail "Could not open the new storage"
+	say "Copying Linux"
+	mkdir -p /etc/clock
+	[ ! -s /run/wpa.conf ] || cp /run/wpa.conf /etc/clock/wpa.conf
+	(cd / && for f in *; do
+		case $f in proc|sys|dev|run|tmp|disk|lost+found|update.tar.gz) ;; *) cp -a "$f" /disk/ || exit 1 ;; esac
+	done) || fail "Copying failed"
+	mkdir -p /disk/proc /disk/sys /disk/dev /disk/run /disk/tmp
+	cp /packages /disk/etc/clock/packages
+	date > /disk/etc/clock/installed
+	sync; umount /disk || fail "Could not finish the storage"
+	# The label says that the installation is complete, so it comes last.
+	e2label /dev/mapper/clock $label && sync || fail "Could not finish the storage"
+	installed || fail "The storage did not keep the installation"
+	say "Done"
+	;;
+*)	sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

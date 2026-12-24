@@ -3,21 +3,26 @@
 # tree describes, open a shell on USB, then start the touch interface, or keep a
 # status line on the screen if there is no touch panel.
 #
+# It runs from memory first. If Linux is installed on the clock's storage
+# (/clock-disk), it goes on from there: the same script starts again on the disk.
+#
 # Words for the kernel command line (tools/mkboot.py --append):
 #   checks                  test the timer, memory and cores, and load the drivers
 #                           slowly, to see which one fails
 #   load-usb-drivers, load-touch-drivers, load-ui-drivers, ui-taps=X,Y/X,Y
 #                           for QEMU, which does not have the hardware
+#   no-disk                 stay in memory even if Linux is installed
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin HOME=/root TERM=linux
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-mount -t devtmpfs dev /dev
+grep -q ' /dev ' /proc/mounts || mount -t devtmpfs dev /dev
 mkdir -p /dev/pts /run /tmp
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
+grep -q ' /run ' /proc/mounts || mount -t tmpfs -o mode=755 tmpfs /run
 echo 4 > /proc/sys/kernel/printk	# from here on only errors go to the screen
 hostname clock
-TZ=$(cat /timezone); export TZ
+TZ=$(cat /timezone 2>/dev/null || echo UTC0); export TZ
 
 . /etc/os-release
 echo
@@ -37,6 +42,37 @@ load() {	# title, modules
 	done
 	! word checks || sleep 2
 }
+
+# The storage. Every partition is locked at once; only /clock-disk unlocks some.
+if [ ! -e /etc/clock/installed ] && { device soc/mmc@11120000 || word test-disk; }; then
+	if word test-disk; then load Storage virtio_mmio virtio_blk; else
+		load Storage clk-mt8167-apmixedsys clk-mt8167 pinctrl-mt8516-paris mtk-pmic-wrap mt6397 \
+			mt6392-regulator mtk-sd mmc_block
+	fi
+	i=0
+	until grep -qsx PARTNAME=userdata /sys/class/block/*/uevent || [ $i = 30 ]; do sleep 0.1; i=$((i + 1)); done
+	for p in /sys/class/block/*; do grep -q ^PARTNAME= $p/uevent && blockdev --setro /dev/${p##*/}; done
+	disk=$(/clock-disk status); echo "$disk" > /run/disk
+	if [ "$disk" = installed ] && ! word no-disk && /clock-disk open; then
+		mkdir -p /disk
+		e2fsck -p /dev/mapper/clock > /run/fsck.log 2>&1; [ $? -lt 4 ] || e2fsck -y /dev/mapper/clock > /run/fsck.log 2>&1
+		if mount -t ext4 -o noatime /dev/mapper/clock /disk && [ -e /disk/etc/clock/installed ]; then
+			# A new kernel brings its drivers and our programs along in memory.
+			if [ "$(cat /version)" != "$(cat /disk/version)" ] || [ ! -d "/disk/lib/modules/$(uname -r)" ]; then
+				echo "Setting up build $(cat /version)"
+				rm -rf /disk/lib/modules.new && cp -a /lib/modules /disk/lib/modules.new &&
+					cp -a /init /clock-* /wifi-* /packages /disk/ &&
+					rm -rf /disk/lib/modules && mv /disk/lib/modules.new /disk/lib/modules &&
+					cp /version /disk/version && sync
+			fi
+			echo "Starting from the storage"
+			umount /tmp /dev/pts; mount --move /run /disk/run
+			mount --move /dev /disk/dev; umount /sys /proc
+			exec switch_root /disk /init < /disk/dev/console > /disk/dev/console 2>&1
+		fi
+		echo "The storage has a problem; running from memory"
+	fi
+fi
 
 failed=0
 seconds() { cut -d. -f1 /proc/uptime; }
@@ -118,6 +154,9 @@ if device soc/consys@18070000; then
 		modprobe mtk_wmt_detect && /clock-wifi && echo 1 > /dev/wmtWifi && ip link set wlan0 up
 		# A login that came along with an update
 		[ ! -s /etc/clock/wpa.conf ] || /wifi-connect --saved
+		# An update can need programs that the installed system does not have yet
+		[ ! -e /etc/clock/installed ] || cmp -s /packages /etc/clock/packages ||
+			{ apk add $(cat /packages) && cp /packages /etc/clock/packages; }
 		# Look for updates a minute later, then every 6 hours. The interface shows it.
 		sleep 60
 		while :; do /clock-update check > /run/update.new 2>&1 && mv /run/update.new /run/update; sleep 21600; done
@@ -127,6 +166,15 @@ fi
 # For QEMU: start the update file that tools/qemu_test.py --update put here
 if word test-update; then
 	CLOCK_DTB=/sys/firmware/fdt CLOCK_CMDLINE="console=ttyAMA0 updated" /clock-update file /update.tar.gz
+fi
+
+if word test-install; then /clock-disk install; echo "install: $?"; sync; reboot -f; fi
+if word test-boot-update; then /clock-update install; echo "update: $?"; fi
+if word test-report; then
+	n=$(($(cat /root/starts 2>/dev/null || echo 0) + 1)); echo $n > /root/starts
+	echo "report: build $(cat /version) root $(awk '$2 == "/" {print $1, $3}' /proc/mounts | tail -n 1) starts $n"
+	echo "report: disk $(cat /run/disk) modules $(ls /lib/modules) running $(uname -r)"
+	df -m / | tail -n 1; sync; reboot -f
 fi
 
 input=/dev/input/event0

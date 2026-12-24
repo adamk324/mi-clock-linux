@@ -9,6 +9,8 @@ dest=$here/../out/kernel
 mkdir -p "$work/src" "$work/obj" "$dest"
 work=$(cd "$work" && pwd); dest=$(cd "$dest" && pwd)
 export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
+# Each build has its own name, so that kernels and drivers cannot be mixed up.
+export LOCALVERSION=-${BUILD:-${GITHUB_RUN_NUMBER:-0}}
 export KBUILD_BUILD_USER=clock KBUILD_BUILD_HOST=clock
 
 cd "$work/src"

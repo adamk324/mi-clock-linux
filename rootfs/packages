@@ -1,0 +1,1 @@
+iw wpa_supplicant curl ca-certificates-bundle kexec-tools device-mapper e2fsprogs e2fsprogs-extra

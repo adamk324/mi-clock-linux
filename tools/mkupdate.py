@@ -10,10 +10,12 @@ import gzip
 import hashlib
 import io
 import os
+import subprocess
 import sys
 import tarfile
 
-from mkboot import CMDLINE, ROOT, read, system
+import fdt
+from mkboot import CMDLINE, ROOT, build_blob, read, system
 
 kdir = os.path.join(ROOT, "out", "kernel")
 files = {
@@ -23,6 +25,15 @@ files = {
     "cmdline": CMDLINE.encode() + b"\n",
     "version": read(kdir, "version"),
 }
+# For the boot partition: the shim, Linux and its system in one piece. The system is
+# packed twice, because gzip alone, which LK needs, does not get it under 16 MiB.
+packed = subprocess.run(["zstd", "-19", "-q", "-c"], input=files["initramfs.cpio"],
+                        stdout=subprocess.PIPE, check=True).stdout
+blob, _ = build_blob(read(kdir, "shim.bin"), files["Image"], packed, fdt.parse(files["clock.dtb"]), CMDLINE)
+files["boot.gz"] = gzip.compress(blob, 9, mtime=0)
+print("boot.gz:", len(files["boot.gz"]), "bytes")
+if len(files["boot.gz"]) > 16 * 2**20 - 128 * 1024:
+    raise SystemExit("boot.gz does not fit into the boot partition")
 files["SHA256SUMS"] = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in files.items()).encode()
 
 buf = io.BytesIO()

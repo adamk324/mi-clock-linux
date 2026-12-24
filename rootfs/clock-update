@@ -3,15 +3,17 @@
 #   clock-update check         prints "new <build>" or "latest <build>"
 #   clock-update install       downloads the newest build and starts it
 #   clock-update file <file>   starts an update file that is already here
+#   clock-update fetch         only downloads and checks it, into /tmp/update
 #
-# Nothing is stored: the new kernel starts from the running one (kexec), with the
-# firmware, time zone and Wi-Fi login of this system. A restart brings Android back.
+# Installed on the clock's storage, an update goes into the boot partition, and the
+# clock restarts. Otherwise nothing is stored: the new kernel starts from the
+# running one (kexec), with this clock's firmware, time zone and Wi-Fi login.
 repo=adamk324/mi-clock-linux
 name=clock-update.tar.gz
 have=$(cat /version 2>/dev/null || echo 0)
 dir=/tmp/update
 
-fail() { echo "$1"; rm -rf $dir; exit 1; }
+fail() { echo "$1"; rm -rf "${dir:?}"; exit 1; }
 get() { curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --retry 2 "$@"; }
 
 newest() {	# sets $build: the newest release that has an update file
@@ -21,10 +23,34 @@ newest() {	# sets $build: the newest release that has an update file
 	[ -n "$build" ] || fail "GitHub did not answer; is the clock online?"
 }
 
-start() {	# file
+clean() { rm -rf "${dir:?}"; mkdir -p "$dir"; }
+
+unpack() {	# file
 	echo "Checking the files"
-	cd $dir && tar -xzf "$1" && sha256sum -c -s SHA256SUMS || fail "The update is damaged"
-	for f in Image initramfs.cpio clock.dtb cmdline version; do [ -s $f ] || fail "The update is incomplete"; done
+	cd "$dir" && tar -xzf "$1" && sha256sum -c -s SHA256SUMS || fail "The update is damaged"
+	for f in Image initramfs.cpio clock.dtb cmdline version boot.gz; do [ -s $f ] || fail "The update is incomplete"; done
+}
+
+fetch() {
+	clean
+	if [ -s /update.tar.gz ]; then unpack /update.tar.gz; return; fi	# for QEMU
+	[ -n "$build" ] || newest
+	url=https://github.com/$repo/releases/download/build-$build
+	echo "Downloading build $build"
+	get --max-time 600 -o "$dir/$name" "$url/$name" && get --max-time 30 -o "$dir/$name.sha256" "$url/$name.sha256" ||
+		fail "The download failed"
+	(cd "$dir" && sha256sum -c -s "$name.sha256") || fail "The download is damaged"
+	unpack "$dir/$name" && rm "${dir:?}/${name:?}"
+}
+
+start() {
+	cd "$dir" || fail "The update is missing"
+	if [ -e /etc/clock/installed ]; then
+		echo "Writing build $(cat version)"
+		/clock-disk write-boot "$dir/boot.gz" || fail "Writing failed. Do not restart; try again."
+		echo "Restarting with build $(cat version)"
+		killall wpa_supplicant 2>/dev/null; sync; sleep 1; reboot -f
+	fi
 
 	# What belongs to this clock and is not in the public update.
 	mkdir -p /etc/clock
@@ -55,18 +81,17 @@ check)
 	[ "$build" -gt "$have" ] && echo "new $build" || echo "latest $have"
 	;;
 install)
-	newest
-	[ "$build" -gt "$have" ] || fail "Build $have is the newest"
-	rm -rf $dir; mkdir -p $dir
-	url=https://github.com/$repo/releases/download/build-$build
-	echo "Downloading build $build"
-	get --max-time 300 -o $dir/$name "$url/$name" && get --max-time 30 -o $dir/$name.sha256 "$url/$name.sha256" ||
-		fail "The download failed"
-	(cd $dir && sha256sum -c -s $name.sha256) || fail "The download is damaged"
-	start $dir/$name
+	if [ ! -s /update.tar.gz ]; then
+		newest
+		[ "$build" -gt "$have" ] || fail "Build $have is the newest"
+	fi
+	fetch; start
+	;;
+fetch)
+	fetch
 	;;
 file)
-	rm -rf $dir; mkdir -p $dir; start "$2"
+	clean; unpack "$2"; start
 	;;
-*)	sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 1 ;;
+*)	sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

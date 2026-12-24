@@ -18,7 +18,7 @@ jobs:
       - name: Install the cross compiler
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ccache gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev python3-pil
+          sudo apt-get install -y -qq ccache gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev python3-pil zstd
       - uses: actions/cache/restore@v4
         with:
           path: .ccache
@@ -38,6 +38,8 @@ jobs:
         run: ui/build.sh
       - name: Build the Wi-Fi helper
         run: wifi/build.sh
+      - name: Build the shim and the boot image tool
+        run: boot/build.sh
       - name: Fetch Alpine Linux and check its checksum
         run: |
           . kernel/source.env
@@ -49,7 +51,7 @@ jobs:
           sudo docker run --rm -v "$PWD/rootfs-arm64:/r" "alpine:${ALPINE_BRANCH#v}" \
             apk add --root /r --arch aarch64 --no-scripts --no-cache \
             --keys-dir /usr/share/apk/keys/aarch64 --repositories-file /etc/apk/repositories \
-            iw wpa_supplicant curl ca-certificates-bundle kexec-tools
+            $(cat rootfs/packages)
           sudo tar -czf rootfs.tar.gz -C rootfs-arm64 .
           python3 tools/cpio.py rootfs.tar.gz out/kernel/rootfs.cpio
           echo "$file" > out/kernel/rootfs.txt

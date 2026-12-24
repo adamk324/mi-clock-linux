@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Build out/shim.bin (clock) and out/shim-qemu.bin. Needs LLVM on PATH.
+# Build out/kernel/shim.bin (clock), out/shim-qemu.bin and out/kernel/clock-boot.
+#   CC=<arm64 Linux compiler> OBJCOPY=<objcopy> boot/build.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p out
+mkdir -p out/kernel
+cc=${CC:-aarch64-linux-gnu-gcc}
 for v in "" -qemu; do
-  def=(); [ -z "$v" ] || def=(-DQEMU)
-  clang --target=aarch64-none-elf -mcpu=cortex-a35 "${def[@]}" -c boot/shim.S -o "out/shim$v.o"
-  llvm-objcopy -O binary -j .text "out/shim$v.o" "out/shim$v.bin"
+  def=(); to=out/kernel/shim.bin
+  [ -z "$v" ] || { def=(-DQEMU); to=out/shim-qemu.bin; }
+  $cc -mcpu=cortex-a35 "${def[@]}" -c boot/shim.S -o "out/shim$v.o"
+  ${OBJCOPY:-aarch64-linux-gnu-objcopy} -O binary -j .text "out/shim$v.o" "$to"
   rm "out/shim$v.o"
 done
-ls -l out/shim*.bin
+$cc -std=gnu11 -O2 -Wall -Wextra -Werror -static -s boot/clock-boot.c -o out/kernel/clock-boot
+ls -l out/kernel/shim.bin out/shim-qemu.bin out/kernel/clock-boot

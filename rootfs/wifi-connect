@@ -41,6 +41,8 @@ until wpa_cli -i wlan0 status | grep -q '^wpa_state=COMPLETED'; do
 	sleep 1
 done
 echo "joined after $i s"
+# Installed on the storage: remember this network
+[ ! -e /etc/clock/installed ] || cp /run/wpa.conf /etc/clock/wpa.conf
 udhcpc -i wlan0 -t 8 -n -q > /run/dhcp.log 2>&1 || { echo "no address from the router"; exit 1; }
 udhcpc -i wlan0 -b > /dev/null 2>&1
 ip -o -4 addr show wlan0 | awk '{print "address", $4}'
