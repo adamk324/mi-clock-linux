@@ -58,7 +58,8 @@ def overlay(ui=None, wifi=None, firmware=None, timezone="UTC0"):
     c.add("dev", stat.S_IFDIR | 0o755)
     c.add("dev/console", stat.S_IFCHR | 0o600, dev=(5, 1))
     c.add("init", stat.S_IFREG | 0o755, read(ROOT, "rootfs", "init").replace(b"\r\n", b"\n"))
-    c.add("wifi-connect", stat.S_IFREG | 0o755, read(ROOT, "rootfs", "wifi-connect").replace(b"\r\n", b"\n"))
+    for name in ("wifi-scan", "wifi-connect"):
+        c.add(name, stat.S_IFREG | 0o755, read(ROOT, "rootfs", name).replace(b"\r\n", b"\n"))
     c.add("timezone", stat.S_IFREG | 0o644, timezone.encode() + b"\n")
     if ui:
         c.add("clock-ui", stat.S_IFREG | 0o755, ui)

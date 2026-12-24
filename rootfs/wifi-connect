@@ -1,7 +1,13 @@
 #!/bin/sh
-# Join a Wi-Fi network:   wifi-connect <network name> <password>, both in base64
-# Used by tools/wifi.ps1. Everything stays in memory: a restart forgets it.
-ssid=$(echo "$1" | base64 -d); pass=$(echo "$2" | base64 -d)
+# Join a Wi-Fi network. The name and the password are two lines of input (from the
+# touch interface), or two arguments in base64 (from tools/wifi.ps1).
+# Everything stays in memory: a restart forgets it.
+if [ $# -gt 0 ]; then
+	ssid=$(echo "$1" | base64 -d); pass=$(echo "$2" | base64 -d)
+else
+	IFS= read -r ssid; IFS= read -r pass
+fi
+trap 'killall wpa_supplicant udhcpc 2>/dev/null; exit 1' TERM
 umask 077
 hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
 {
@@ -9,7 +15,7 @@ hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
 	echo 'network={'
 	echo "	ssid=$(hex "$ssid")"
 	if [ -n "$pass" ]; then
-		[ ${#pass} -ge 8 ] && [ ${#pass} -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters"; exit 1; }
+		[ ${#pass} -ge 8 ] && [ ${#pass} -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters" >&2; exit 1; }
 		# Only the derived key is kept, not the password.
 		echo "	psk=$(wpa_passphrase "$ssid" "$pass" | sed -n 's/^[ \t]*psk=//p')"
 	else
@@ -33,4 +39,6 @@ echo "joined after $i s"
 udhcpc -i wlan0 -t 8 -n -q > /run/dhcp.log 2>&1 || { echo "no address from the router"; exit 1; }
 udhcpc -i wlan0 -b > /dev/null 2>&1
 ip -o -4 addr show wlan0 | awk '{print "address", $4}'
-ping -c 3 -W 3 1.1.1.1 > /dev/null 2>&1 && echo "internet: yes" || echo "internet: no answer"
+# The time from the internet, in the background
+(timeout 30 ntpd -n -q -p pool.ntp.org) > /dev/null 2>&1 < /dev/null &
+ping -c 2 -W 3 1.1.1.1 > /dev/null 2>&1 && echo "internet: yes" || echo "internet: no answer"

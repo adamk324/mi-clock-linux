@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Touch interface for the Mi Smart Clock: a clock face, brightness, system
+ * Touch interface for the Mi Smart Clock: a clock face, brightness, Wi-Fi, system
  * information, the text console and restart. It draws straight to /dev/fb0 and
  * reads touches from an input device; it needs no library but libc.
  *
  *   clock-ui [input device]      default /dev/input/event0
  *   clock-ui --text              give the screen back to the text console
  */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -24,6 +25,7 @@
 #include <sys/reboot.h>
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -36,7 +38,7 @@ struct font { const struct glyph *g; int n; const unsigned char *data; int ascen
 #include "font.h"
 
 enum { BLACK = 0x000000, WHITE = 0xffffff, GREY = 0x9aa0a6, CARD = 0x1e2126,
-       PRESSED = 0x3a4048, ACCENT = 0x4c9aff, RED = 0xd64545, RED_PRESSED = 0xf06a6a };
+       PRESSED = 0x3a4048, DIM = 0x4a4f56, ACCENT = 0x4c9aff, RED = 0xd64545, RED_PRESSED = 0xf06a6a };
 
 /*
  * The panel is mounted sideways: column x of the picture is row W-1-x of the
@@ -150,6 +152,13 @@ static void flush(int all)
 	}
 }
 
+/* Erase a password so that the compiler cannot leave it out. */
+static void wipe(void *p, size_t n)
+{
+	for (volatile char *c = p; n--; c++)
+		*c = 0;
+}
+
 static int read_line(const char *path, char *buf, int size)
 {
 	FILE *f = fopen(path, "r");
@@ -196,43 +205,391 @@ static void light_set(int percent)
 	}
 }
 
+/* ---- commands that take a while, one at a time ---- */
+
+static struct { pid_t pid; int fd, len, code; char out[65536]; } job = { .fd = -1 };
+
+/* Lines a and b, if any, go to the command's input: arguments would show in ps. */
+static int job_start(const char *path, const char *a, const char *b)
+{
+	int in[2], out[2];
+
+	if (job.fd >= 0 || pipe2(in, O_CLOEXEC))
+		return -1;
+	if (pipe2(out, O_CLOEXEC)) {
+		close(in[0]);
+		close(in[1]);
+		return -1;
+	}
+	job.pid = fork();
+	if (!job.pid) {
+		setpgid(0, 0);			/* job_stop() ends the whole group */
+		dup2(in[0], 0);
+		dup2(out[1], 1);
+		dup2(out[1], 2);
+		execl(path, path, (char *)NULL);
+		_exit(127);
+	}
+	setpgid(job.pid, job.pid);
+	close(in[0]);
+	close(out[1]);
+	if (a)
+		dprintf(in[1], "%s\n%s\n", a, b);
+	close(in[1]);
+	job.fd = out[0];
+	job.len = 0;
+	return 0;
+}
+
+/* Returns 1 when the command has ended. */
+static int job_read(void)
+{
+	char drop[512];
+	int room = sizeof(job.out) - 1 - job.len, status;
+	int n = room ? read(job.fd, job.out + job.len, room) : read(job.fd, drop, sizeof(drop));
+
+	if (n > 0) {
+		job.len += room ? n : 0;
+		return 0;
+	}
+	close(job.fd);
+	job.fd = -1;
+	job.out[job.len] = 0;
+	waitpid(job.pid, &status, 0);
+	job.code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+	return 1;
+}
+
+static void job_stop(void)
+{
+	if (job.fd < 0)
+		return;
+	kill(-job.pid, SIGTERM);
+	close(job.fd);
+	job.fd = -1;
+	waitpid(job.pid, NULL, 0);
+}
+
+/* ---- Wi-Fi ---- */
+
+struct net { char ssid[33]; int signal, locked; };
+static struct net nets[40];
+static int n_nets, page, scanned;	/* scanned: 0 not yet, 1 done, -1 failed */
+static char joined[33];			/* the network we are on */
+
+static struct net chosen;
+static char password[64], message[2][80];
+static int reveal, result;		/* result: 0 busy, 1 connected, -1 failed */
+static enum { LOWER, UPPER, DIGITS, SYMBOLS } layer;
+
+/* iw writes unusual bytes in names as \xNN. */
+static void unescape(char *to, const char *from)
+{
+	int n = 0, v;
+
+	while (*from && n < 32) {
+		if (from[0] == '\\' && from[1] == 'x' && sscanf(from + 2, "%2x", &v) == 1) {
+			to[n++] = v;
+			from += 4;
+		} else {
+			to[n++] = *from++;
+		}
+	}
+	to[n] = 0;
+}
+
+static void add_net(const struct net *new)
+{
+	int i;
+
+	if (!new->ssid[0])
+		return;				/* hidden */
+	for (i = 0; i < n_nets; i++)
+		if (!strcmp(nets[i].ssid, new->ssid)) {
+			if (nets[i].signal >= new->signal)
+				return;		/* another transmitter, weaker */
+			memmove(&nets[i], &nets[i + 1], (n_nets - i - 1) * sizeof(nets[0]));
+			n_nets--;
+			break;
+		}
+	if (n_nets == (int)(sizeof(nets) / sizeof(nets[0])))
+		n_nets--;
+	for (i = n_nets; i > 0 && nets[i - 1].signal < new->signal; i--)
+		nets[i] = nets[i - 1];
+	nets[i] = *new;
+	n_nets++;
+}
+
+/* Output of "iw dev wlan0 link", then of "iw dev wlan0 scan". */
+static void parse_scan(char *out)
+{
+	struct net cur = { .signal = -100 };
+	int in_scan = 0;
+
+	n_nets = 0;
+	joined[0] = 0;
+	for (char *l = strtok(out, "\n"); l; l = strtok(NULL, "\n")) {
+		while (*l == '\t' || *l == ' ')
+			l++;
+		if (!strncmp(l, "BSS ", 4) && strchr(l, '(')) {
+			if (in_scan)
+				add_net(&cur);
+			in_scan = 1;
+			memset(&cur, 0, sizeof(cur));
+			cur.signal = -100;
+		} else if (!strncmp(l, "SSID: ", 6)) {
+			unescape(in_scan ? cur.ssid : joined, l + 6);
+		} else if (in_scan && !strncmp(l, "signal: ", 8)) {
+			cur.signal = atoi(l + 8);
+		} else if (in_scan && (!strncmp(l, "RSN:", 4) || !strncmp(l, "WPA:", 4) ||
+				       (!strncmp(l, "capability:", 11) && strstr(l, "Privacy")))) {
+			cur.locked = 1;
+		}
+	}
+	if (in_scan)
+		add_net(&cur);
+}
+
+static int bars(int signal)
+{
+	return signal >= -60 ? 3 : signal >= -72 ? 2 : 1;
+}
+
+/* Signal of the current connection in dBm, or 0 when there is none. */
+static int link_signal(void)
+{
+	char s[256];
+	float level;
+	FILE *f;
+	int dbm = 0;
+
+	if (!read_line("/sys/class/net/wlan0/operstate", s, sizeof(s)) || strcmp(s, "up"))
+		return 0;
+	f = fopen("/proc/net/wireless", "r");
+	while (f && fgets(s, sizeof(s), f))
+		if (sscanf(s, " wlan0: %*s %*f %f", &level) == 1)
+			dbm = level;
+	if (f)
+		fclose(f);
+	return dbm < 0 ? dbm : -60;
+}
+
+static int root(int v)
+{
+	int r = 0;
+
+	while ((r + 1) * (r + 1) <= v)
+		r++;
+	return r;
+}
+
+/* The usual fan: a dot and three arcs. x, y is the dot; on: how many are lit. */
+static void fan(int x, int y, int on, uint32_t colour)
+{
+	for (int j = -34; j <= 4; j++)
+		for (int i = -28; i <= 28; i++) {
+			int d = root(256 * (i * i + j * j));	/* 16 times the distance */
+
+			for (int k = 0; k < 4; k++) {
+				int mid = k * 10 * 16, half = k ? 40 : 64;
+				int off = abs(d - mid);
+
+				if (off < half + 16 && (!k || -j >= abs(i)))
+					put(x + i, y + j, k <= on ? colour : DIM,
+					    off <= half ? 255 : 255 * (half + 16 - off) / 16);
+			}
+		}
+}
+
 /* ---- screens ---- */
 
-enum screen { HOME, LIGHTS, INFO, RESTART, CONSOLE };
-enum action { NONE, GO_HOME, GO_LIGHTS, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART, SLIDER };
+enum screen { HOME, LIGHTS, WIFI, KEYS, JOIN, INFO, RESTART, CONSOLE };
+enum action { NONE, GO_HOME, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
+	      SLIDER, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
+	      PICK = 0x100, KEY = 0x200 };
 
-struct button { int x, y, w, h; const char *label; enum action act; uint32_t col, down; };
-
-static const struct button home[] = {
-	{ 32, 344, 172, 100, "Brightness", GO_LIGHTS, CARD, PRESSED },
-	{ 220, 344, 172, 100, "Info", GO_INFO, CARD, PRESSED },
-	{ 408, 344, 172, 100, "Console", GO_CONSOLE, CARD, PRESSED },
-	{ 596, 344, 172, 100, "Restart", GO_RESTART, CARD, PRESSED },
-	{ 0 } };
-static const struct button lights[] = {
-	{ 60, 170, 680, 120, NULL, SLIDER, 0, 0 },
-	{ 290, 356, 220, 88, "Back", GO_HOME, CARD, PRESSED }, { 0 } };
-static const struct button info[] = {
-	{ 290, 372, 220, 80, "Back", GO_HOME, CARD, PRESSED }, { 0 } };
-static const struct button restart[] = {
-	{ 90, 300, 290, 110, "Cancel", GO_HOME, CARD, PRESSED },
-	{ 420, 300, 290, 110, "Restart", DO_RESTART, RED, RED_PRESSED }, { 0 } };
-static const struct button console[] = { { 0 } };
-static const struct button *const buttons[] = { home, lights, info, restart, console };
+struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
 
 #define TRACK_X 100
 #define TRACK_W 600
+#define ROWS 4
 
 static enum screen now = HOME;
+static struct button buttons[48];	/* of the current screen */
+static int n_buttons;
 static const struct button *held;	/* the button the finger went down on */
 static int over;			/* and whether it is still on it */
 
+static void button(int x, int y, int w, int h, const char *label, int act)
+{
+	int red = act == DO_RESTART, blue = act == CONNECT;
+	struct button *b = &buttons[n_buttons++];
+
+	*b = (struct button){ x, y, w, h, "", act, red ? RED : blue ? 0x2f6fc4 : CARD,
+			      red ? RED_PRESSED : blue ? ACCENT : PRESSED };
+	snprintf(b->label, sizeof(b->label), "%s", label);
+}
+
+static const char *const keys[4][3] = {
+	{ "qwertyuiop", "asdfghjkl", "zxcvbnm" },
+	{ "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" },
+	{ "1234567890", "@#$%&-+()", "*\"':;!?" },
+	{ "[]{}<>^~|`", "\\/_=.,-+*", "!?@#$%&" },
+};
+
+static void layout(void)
+{
+	n_buttons = 0;
+	switch (now) {
+	case HOME:
+		button(32, 344, 138, 100, "Light", GO_LIGHTS);
+		button(181, 344, 138, 100, "Wi-Fi", GO_WIFI);
+		button(330, 344, 138, 100, "Info", GO_INFO);
+		button(479, 344, 138, 100, "Console", GO_CONSOLE);
+		button(628, 344, 138, 100, "Restart", GO_RESTART);
+		break;
+	case LIGHTS:
+		button(60, 170, 680, 120, "", SLIDER);
+		button(290, 356, 220, 88, "Back", GO_HOME);
+		break;
+	case WIFI:
+		for (int i = 0; i < ROWS && page * ROWS + i < n_nets; i++)
+			button(40, 76 + i * 72, 720, 64, "", PICK + page * ROWS + i);
+		button(60, 376, 210, 76, "Back", GO_HOME);
+		button(295, 376, 210, 76, "Search", RESCAN);
+		if (n_nets > ROWS)
+			button(530, 376, 210, 76, "More", NEXT_PAGE);
+		break;
+	case KEYS:
+		button(650, 52, 110, 58, reveal ? "Hide" : "Show", SHOW);
+		for (int r = 0; r < 3; r++) {
+			const char *k = keys[layer][r];
+			int n = strlen(k), x = r == 0 ? 11 : r == 1 ? 50 : 128;
+
+			for (int i = 0; i < n; i++)
+				button(x + i * 78, 126 + r * 74, 70, 66, (char[]){ k[i], 0 },
+				       KEY + (unsigned char)k[i]);
+		}
+		button(11, 274, 109, 66, layer == LOWER ? "ABC" : layer == UPPER ? "abc" :
+		       layer == DIGITS ? "[]{}" : "123", SHIFT);
+		button(674, 274, 115, 66, "Delete", ERASE);
+		button(24, 348, 110, 74, layer < DIGITS ? "123" : "abc", LAYER);
+		button(142, 348, 220, 74, "Space", KEY + ' ');
+		button(370, 348, 70, 74, ".", KEY + '.');
+		button(448, 348, 150, 74, "Cancel", GO_WIFI);
+		button(606, 348, 170, 74, "Connect", CONNECT);
+		break;
+	case JOIN:
+		if (result < 0) {
+			button(90, 320, 290, 100, "Back", GO_WIFI);
+			button(420, 320, 290, 100, "Try again", RETRY);
+		} else {
+			button(255, 320, 290, 100, result ? "Done" : "Cancel", result ? GO_HOME : GO_WIFI);
+		}
+		break;
+	case INFO:
+		button(290, 372, 220, 80, "Back", GO_HOME);
+		break;
+	case RESTART:
+		button(90, 300, 290, 110, "Cancel", GO_HOME);
+		button(420, 300, 290, 110, "Restart", DO_RESTART);
+		break;
+	case CONSOLE:
+		break;
+	}
+}
+
+/* A finger is wider than the gaps between keys, so take the nearest button. */
 static const struct button *hit(int x, int y)
 {
-	for (const struct button *b = buttons[now]; b->w; b++)
-		if (x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h)
-			return b;
-	return NULL;
+	const struct button *best = NULL;
+	int least = now == KEYS ? 9 : 1;
+
+	for (const struct button *b = buttons; b < buttons + n_buttons; b++) {
+		int dx = x < b->x ? b->x - x : x >= b->x + b->w ? x - b->x - b->w + 1 : 0;
+		int dy = y < b->y ? b->y - y : y >= b->y + b->h ? y - b->y - b->h + 1 : 0;
+		int d = dx > dy ? dx : dy;
+
+		if (d < least) {
+			least = d;
+			best = b;
+		}
+	}
+	return best;
+}
+
+/* Text of a network name: this font has only ASCII. */
+static const char *plain(const char *s)
+{
+	static char t[34];
+	int n = 0;
+
+	for (; *s && n < 32; s++)
+		if ((*s & 0xc0) != 0x80)	/* one mark for each UTF-8 character */
+			t[n++] = *s >= 32 && *s < 127 ? *s : '?';
+	t[n] = 0;
+	return t;
+}
+
+static void draw_wifi(void)
+{
+	char s[64];
+
+	centred(&mid, W / 2, 54, "Wi-Fi", WHITE);
+	if (job.fd >= 0)
+		text(&small, 610, 52, "Searching...", GREY);
+	if (!n_nets)
+		centred(&small, W / 2, 220, !scanned ? "Looking for networks" :
+			scanned < 0 ? "Wi-Fi is not ready yet" : "No networks found", GREY);
+	for (int i = 0; i < ROWS && page * ROWS + i < n_nets; i++) {
+		const struct net *n = &nets[page * ROWS + i];
+		int y = 76 + i * 72, on = !strcmp(n->ssid, joined);
+		int down = held && over && held->act == PICK + page * ROWS + i;
+
+		box(40, y, 720, 64, 18, down ? PRESSED : CARD);
+
+		fan(88, y + 48, bars(n->signal), on ? ACCENT : WHITE);
+		text(&small, 136, y + 41, plain(n->ssid), WHITE);
+		snprintf(s, sizeof(s), "%s", on ? "Connected" : n->locked ? "Password" : "Open");
+		text(&small, 736 - width(&small, s), y + 41, s, on ? ACCENT : GREY);
+	}
+}
+
+static void draw_keys(void)
+{
+	char s[80];
+	int n = strlen(password);
+
+	snprintf(s, sizeof(s), "Password for %s", plain(chosen.ssid));
+	text(&small, 40, 38, s, GREY);
+	box(40, 52, 600, 58, 14, CARD);
+	if (reveal)
+		snprintf(s, sizeof(s), "%s", password);
+	else
+		memset(s, '*', n), s[n] = 0;
+	/* Keep the end in view. */
+	n = 0;
+	while (width(&small, s + n) > 560)
+		n++;
+	text(&small, 58, 90, s + n, WHITE);
+	box(60 + width(&small, s + n), 66, 3, 30, 1, ACCENT);
+	wipe(s, sizeof(s));
+}
+
+static void draw_join(void)
+{
+	char s[80];
+
+	snprintf(s, sizeof(s), result > 0 ? "Connected to %s" : result ? "Could not connect to %s" :
+		 "Connecting to %s", plain(chosen.ssid));
+	centred(width(&mid, s) > 740 ? &small : &mid, W / 2, 130, s, WHITE);
+	if (result) {
+		centred(&small, W / 2, 190, message[0], GREY);
+		centred(&small, W / 2, 228, message[1], GREY);
+	} else {
+		snprintf(s, sizeof(s), "%.*s", (int)(time(NULL) % 4), "...");
+		text(&mid, W / 2 - 15, 200, s, GREY);
+	}
 }
 
 static void line(int n, const char *name, const char *fmt, ...)
@@ -243,16 +600,17 @@ static void line(int n, const char *name, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(s, sizeof(s), fmt, ap);
 	va_end(ap);
-	text(&small, 90, 108 + n * 42, name, GREY);
-	text(&small, 290, 108 + n * 42, s, WHITE);
+	text(&small, 90, 98 + n * 40, name, GREY);
+	text(&small, 290, 98 + n * 40, s, WHITE);
 }
 
 static void draw_info(void)
 {
-	char s[128], usb[64] = "not connected";
+	char s[128], usb[64] = "not connected", wifi[64] = "not connected";
 	struct utsname u;
 	struct sysinfo si;
 	long total = 0, avail = 0, up;
+	int dbm;
 	FILE *f = fopen("/proc/meminfo", "r");
 
 	while (f && fgets(s, sizeof(s), f)) {
@@ -271,14 +629,19 @@ static void draw_info(void)
 		pclose(f);
 	}
 
-	centred(&mid, W / 2, 58, "System", WHITE);
+	dbm = link_signal();
+	if (dbm)
+		snprintf(wifi, sizeof(wifi), "connected, %d dBm", dbm);
+
+	centred(&mid, W / 2, 52, "System", WHITE);
 	line(0, "Kernel", "Linux %s, %s", u.release, u.machine);
 	line(1, "Processor", "%ld of 4 cores, load %.2f",
 	     sysconf(_SC_NPROCESSORS_ONLN), si.loads[0] / 65536.0);
 	line(2, "Memory", "%ld of %ld MB free", avail / 1024, total / 1024);
 	line(3, "Running for", "%ld h %02ld min %02ld s", up / 3600, up / 60 % 60, up % 60);
 	line(4, "USB", "%s", usb);
-	line(5, "Brightness", light_max > 0 ? "%d%%" : "%d%% (picture only)", level);
+	line(5, "Wi-Fi", "%s", wifi);
+	line(6, "Brightness", light_max > 0 ? "%d%%" : "%d%% (picture only)", level);
 }
 
 static void draw(int all)
@@ -286,13 +649,18 @@ static void draw(int all)
 	time_t t = time(NULL);
 	struct tm tm = *localtime(&t);
 	char s[64];
+	int dbm;
 
 	if (now == CONSOLE)
 		return;
+	layout();
 	memset(back, 0, sizeof(back));
 
 	switch (now) {
 	case HOME:
+		dbm = link_signal();
+		if (dbm)
+			fan(738, 62, bars(dbm), WHITE);
 		if (tm.tm_year < 120) {		/* the time is not set */
 			centred(&big, W / 2, 210, "--:--", WHITE);
 			centred(&small, W / 2, 280, "The time is not set", GREY);
@@ -314,6 +682,15 @@ static void draw(int all)
 		box(x - 32, 198, 64, 64, 32, WHITE);
 		break;
 	}
+	case WIFI:
+		draw_wifi();
+		break;
+	case KEYS:
+		draw_keys();
+		break;
+	case JOIN:
+		draw_join();
+		break;
 	case INFO:
 		draw_info();
 		break;
@@ -326,9 +703,9 @@ static void draw(int all)
 		break;
 	}
 
-	for (const struct button *b = buttons[now]; b->w; b++)
-		if (b->label) {
-			box(b->x, b->y, b->w, b->h, 22, b == held && over ? b->down : b->col);
+	for (const struct button *b = buttons; b < buttons + n_buttons; b++)
+		if (b->label[0]) {
+			box(b->x, b->y, b->w, b->h, now == KEYS ? 14 : 22, b == held && over ? b->down : b->col);
 			centred(&small, b->x + b->w / 2, b->y + b->h / 2 + 9, b->label, WHITE);
 		}
 	flush(all);
@@ -340,11 +717,95 @@ static void text_mode(int on)
 		ioctl(tty, KDSETMODE, on ? KD_TEXT : KD_GRAPHICS);
 }
 
-static void act(enum action a)
+static void search(void)
 {
+	job_start("/wifi-scan", NULL, NULL);
+}
+
+static void connect_to(void)
+{
+	job_stop();
+	now = JOIN;
+	result = 0;
+	message[0][0] = message[1][0] = 0;
+	if (job_start("/wifi-connect", chosen.ssid, password)) {
+		result = -1;
+		strcpy(message[0], "could not start the connection");
+	}
+}
+
+static void job_done(void)
+{
+	if (now == JOIN && !result) {
+		int n = 0;
+
+		result = job.code ? -1 : 1;
+		for (char *l = strtok(job.out, "\n"); l && n < 2; l = strtok(NULL, "\n"))
+			if (strncmp(l, "joined", 6))
+				snprintf(message[n++], sizeof(message[0]), "%s", l);
+		if (result > 0)
+			wipe(password, sizeof(password));
+	} else if (now == WIFI) {
+		scanned = job.code ? -1 : 1;
+		if (!job.code)
+			parse_scan(job.out);
+		if (page * ROWS >= n_nets)
+			page = 0;
+	}
+}
+
+static void act(int a)
+{
+	int n = strlen(password);
+
+	if (a >= KEY) {
+		if (n < (int)sizeof(password) - 1) {
+			password[n] = a - KEY;
+			password[n + 1] = 0;
+		}
+		if (layer == UPPER)
+			layer = LOWER;
+		return;
+	}
+	if (a >= PICK) {
+		if (a - PICK >= n_nets)
+			return;
+		chosen = nets[a - PICK];
+		wipe(password, sizeof(password));
+		layer = LOWER;
+		reveal = 0;
+		if (!strcmp(chosen.ssid, joined))
+			return;
+		if (chosen.locked) {
+			job_stop();
+			now = KEYS;
+		} else {
+			connect_to();
+		}
+		return;
+	}
 	switch (a) {
-	case GO_HOME: now = HOME; break;
+	case GO_HOME:
+		job_stop();
+		now = HOME;
+		break;
 	case GO_LIGHTS: now = LIGHTS; break;
+	case GO_WIFI:
+		job_stop();
+		wipe(password, sizeof(password));
+		now = WIFI;
+		page = 0;
+		search();
+		break;
+	case RESCAN: search(); break;
+	case NEXT_PAGE: page = (page + 1) * ROWS < n_nets ? page + 1 : 0; break;
+	case SHOW: reveal = !reveal; break;
+	case SHIFT: layer = layer == LOWER ? UPPER : layer == UPPER ? LOWER :
+			    layer == DIGITS ? SYMBOLS : DIGITS; break;
+	case LAYER: layer = layer < DIGITS ? DIGITS : LOWER; break;
+	case ERASE: if (n) password[n - 1] = 0; break;
+	case CONNECT: connect_to(); break;
+	case RETRY: if (chosen.locked) now = KEYS; else connect_to(); break;
 	case GO_INFO: now = INFO; break;
 	case GO_RESTART: now = RESTART; break;
 	case GO_CONSOLE: now = CONSOLE; text_mode(1); break;
@@ -376,7 +837,7 @@ static void finger(int what, int x, int y)
 		if (what >= 0)
 			light_set((x - TRACK_X) * 100 / TRACK_W);
 	} else if (what == -1 && over) {
-		enum action a = held->act;
+		int a = held->act;
 
 		held = NULL;
 		act(a);
@@ -420,26 +881,38 @@ int main(int argc, char **argv)
 	}
 	signal(SIGTERM, quit);
 	signal(SIGINT, quit);
+	signal(SIGPIPE, SIG_IGN);
 	light_init();
 	text_mode(0);
 	draw(1);
 
 	for (;;) {
 		struct input_event e[32];
-		struct pollfd p;
+		struct pollfd p[2];
 		struct timespec ts;
 		int n;
 
 		if (in < 0)
 			in = open(input, O_RDWR | O_NONBLOCK | O_CLOEXEC);
 		clock_gettime(CLOCK_REALTIME, &ts);
-		p = (struct pollfd){ .fd = in, .events = POLLIN };
-		n = poll(&p, 1, 1001 - ts.tv_nsec / 1000000);	/* to the next second */
+		p[0] = (struct pollfd){ .fd = in, .events = POLLIN };
+		/* Leave results for later while a finger is down: the buttons would move. */
+		p[1] = (struct pollfd){ .fd = held ? -1 : job.fd, .events = POLLIN };
+		n = poll(p, 2, 1001 - ts.tv_nsec / 1000000);	/* to the next second */
+		if (n > 0 && p[1].revents && job_read()) {
+			job_done();
+			draw(0);
+		}
 		if (n <= 0) {
+			/* The chip needs some seconds after the start: ask again. */
+			if (now == WIFI && scanned <= 0 && job.fd < 0 && !held && ts.tv_sec % 3 == 0)
+				search();
 			if (!held)
 				draw(0);
 			continue;
 		}
+		if (!p[0].revents)
+			continue;
 		n = read(in, e, sizeof(e));
 		if (n < 0 && (errno == EAGAIN || errno == EINTR))
 			continue;

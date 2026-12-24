@@ -1,0 +1,6 @@
+#!/bin/sh
+# For the touch interface: the current network, then all networks in reach.
+[ -e /sys/class/net/wlan0 ] || exit 1
+iw dev wlan0 link
+for i in 1 2 3; do iw dev wlan0 scan && exit 0; sleep 1; done	# busy just after joining
+exit 1

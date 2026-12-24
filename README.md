@@ -79,7 +79,9 @@ seconds. Open it in any terminal program, or run single commands from Windows:
 powershell -ExecutionPolicy Bypass -File tools\clock.ps1 "uname -a"
 ```
 
-To join a Wi-Fi network, run `tools\wifi.ps1` the same way; it asks for the password.
+To join a Wi-Fi network, use the **Wi-Fi** button on the clock, or run
+`tools\wifi.ps1` the same way; it asks for the password. `tools/screenshot.py` saves
+a picture of the clock's screen.
 
 The shell has no password: anyone with the cable is root.
 

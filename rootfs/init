@@ -123,6 +123,26 @@ input=/dev/input/event0
 if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 	input=/tmp/taps; mkfifo $input
 	date -s "2026-12-24 12:34:20" > /dev/null
+	# made-up networks
+	cat > /wifi-scan <<-'X'
+		#!/bin/sh
+		sleep 1
+		printf 'Connected to 02:00:00:00:00:01 (on wlan0)\n\tSSID: Living room\n'
+		n=1
+		for net in "-38 Living room" "-55 Kitchen" "-56 Caf\xc3\xa9 upstairs" "-70 Neighbour" "-68 Neighbour" "-84 A very long network name of 32c" "-60 "; do
+			printf 'BSS 02:00:00:00:00:0%s(on wlan0)\n\tcapability: ESS (0x0401)\n\tsignal: %s.00 dBm\n' $n "${net%% *}"
+			printf '\tSSID: %s\n' "${net#* }"
+			[ "${net#* }" = Kitchen ] || printf '\tRSN:\t * Version: 1\n'
+			n=$((n + 1))
+		done
+	X
+	cat > /wifi-connect <<-'X'
+		#!/bin/sh
+		read -r ssid; read -r pass; sleep 3
+		[ "$pass" = "aB1." ] || [ -z "$pass" ] || { echo "could not join the network; is the password right?"; exit 1; }
+		echo "joined after 3 s"; echo "address 192.0.2.7/24"; echo "internet: yes"
+	X
+	chmod +x /wifi-scan /wifi-connect
 	event() {	# type, code, value: a struct input_event with time 0
 		z='\0\0\0\0\0\0\0\0'
 		printf "$z$z\\$(printf %o "$1")\\0\\$(printf %o $(($2 & 255)))\\$(printf %o $(($2 >> 8)))\\$(printf %o $(($3 & 255)))\\$(printf %o $(($3 >> 8)))\\0\\0"
