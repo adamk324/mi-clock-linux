@@ -2,7 +2,7 @@ name: build
 on:
   push:
     branches: [main]
-    paths: ['kernel/**', 'ui/**', 'wifi/**', 'rootfs/**', 'tools/*.py', '.github/workflows/build.yml']
+    paths: ['boot/**', 'kernel/**', 'ui/**', 'wifi/**', 'rootfs/**', 'tools/*.py', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: write
