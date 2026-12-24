@@ -38,6 +38,11 @@ information, updates, the text console and restart.
 
 **Middle button:** a short press turns the screen off or on; a touch also turns it on.
 
+**Bluetooth speaker:** **Bluetooth** in the menu turns it on and pairs a phone; compare the
+code on both screens. Music opens a page with the song, artist, app and phone, and buttons
+to pause and skip. The chip announces Secure Connections, but no data gets through with it,
+so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
+
 **Fastboot after that:** `adb reboot bootloader` needs Android, so it is gone. Linux writes
 `boot` itself (`/clock-disk write-boot`). As a way back, keep an image made with `--zstd`
 and your firmware in `recovery` (both volume buttons at power-on). With
@@ -79,7 +84,7 @@ Android stays as it is. Reading was checked first: 21 of 25
 partitions matched a backup, among them the 1.5 GB `super`.
 Add `--append checks` to `mkboot.py` to test the timer, memory and cores and to
 load the drivers one by one, and `--append memtest=4` to have the kernel test its
-RAM at start-up. Bluetooth and graphics acceleration come later.
+RAM at start-up. Graphics acceleration comes later.
 
 ## Build
 

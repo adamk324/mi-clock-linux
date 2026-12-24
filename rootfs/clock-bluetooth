@@ -1,13 +1,14 @@
 #!/bin/sh
 # Bluetooth: the clock as a speaker for a phone.
-#   clock-bluetooth start     turns Bluetooth on; paired phones can connect
+#   clock-bluetooth on, off   turns Bluetooth on or off, also for the next starts
+#   clock-bluetooth start     turns it on; paired phones can connect
 #   clock-bluetooth pair      lets a new phone pair, for 3 minutes
 #   clock-bluetooth status    prints on/off, the connected device and what it plays
 #   clock-bluetooth forget    removes all paired phones
 #   clock-bluetooth stop
 # Needs bluez, dbus and bluez-alsa, which the installed system fetches by itself.
 run=/run/bluetooth; settings=/etc/clock/BT_Addr
-fail() { echo "$1"; exit 1; }
+fail() { echo "$1"; [ -e $run/ready ] || rm -f $run/on; exit 1; }
 ctl() { bluetoothctl "$@" 2>/dev/null | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
 up() { [ -e /sys/class/bluetooth/hci0 ]; }
 wait_for() { i=0; until "$@" > /dev/null 2>&1 || [ $i = 60 ]; do sleep 0.2; i=$((i + 1)); done; [ $i -lt 60 ]; }
@@ -67,7 +68,7 @@ start)
 	X
 	keep chip /clock-bt $settings
 	wait_for up || fail "The Bluetooth chip did not start: $(tail -n 1 $run/chip.log)"
-	pidof dbus-daemon > /dev/null || { rm -f /run/dbus/*pid; dbus-uuidgen --ensure; dbus-daemon --system; }
+	pidof dbus-daemon > /dev/null || { rm -f /run/dbus/*pid; dbus-uuidgen --ensure; dbus-daemon --system > /dev/null 2>&1; }
 	keep daemon /usr/lib/bluetooth/bluetoothd -n
 	powered() { ctl show | grep -q "Powered: yes"; }
 	wait_for powered || fail "Bluetooth did not start"
@@ -79,6 +80,8 @@ start)
 	keep player bluealsa-aplay --profile-a2dp --pcm=speaker --volume=none \
 		--pcm-buffer-time=240000 --pcm-period-time=40000
 	keep amplifier "$0" amplifier
+	keep watch "$0" watch
+	touch $run/ready
 	echo "Bluetooth is on"
 	# Phones do not come back by themselves, so call the paired ones once.
 	( for a in $(ctl devices Paired | awk '{print $2}'); do
@@ -88,27 +91,67 @@ start)
 amplifier)
 	amplifier
 	;;
-pair)
-	[ -e $run/on ] || fail "Bluetooth is off"
-	rm -f $run/in; mkfifo $run/in; : > $run/pair.log
-	bluetoothctl < $run/in > $run/pair.log 2>&1 &
+watch)	# leaves the phone's name and song in files, for the interface
+	while :; do
+		name=$(ctl devices Connected | sed -n '1s/^Device [^ ]* //p')
+		if [ -n "$name" ]; then
+			echo "$name" > $run/device
+			{ ctl player.show; date +"read %s"; } | sed -n \
+				-e 's/^[[:space:]]*Name: /app /p' -e 's/^[[:space:]]*Status: /status /p' \
+				-e 's/^[[:space:]]*Track\.Title: /title /p' -e 's/^[[:space:]]*Track\.Artist: /artist /p' \
+				-e 's/^[[:space:]]*Track\.Album: /album /p' -e '/^read /p' \
+				-e 's/^[[:space:]]*Position: .*(\([0-9]*\)).*/position \1/p' \
+				-e 's/^[[:space:]]*Track\.Duration: .*(\([0-9]*\)).*/length \1/p' > $run/now.new
+			mv $run/now.new $run/now; sleep 2
+		else
+			rm -f $run/device $run/now; sleep 3
+		fi
+	done
+	;;
+pair)	# Shows the code in the file "code" and waits for yes or no in the file "answer"
+	[ -e $run/ready ] || fail "Bluetooth is off"
+	[ ! -e $run/pairing ] || fail "Already pairing"
+	rm -f $run/in $run/answer $run/code; mkfifo $run/in; touch $run/pairing
+	bluetoothctl --agent DisplayYesNo < $run/in > $run/pair.log 2>&1 &
 	exec 3> $run/in
-	printf 'agent off\nagent NoInputNoOutput\ndefault-agent\n' >&3; sleep 1
-	printf 'pairable on\ndiscoverable on\n' >&3
-	echo "Visible as \"Mi Smart Clock\""
-	before=$(ctl devices Paired | wc -l); said=0; i=0; done=
+	sleep 1; printf 'default-agent\npairable on\ndiscoverable on\n' >&3
+	echo "Visible as \"Mi Smart Clock\"" >&2
+	before=$(ctl devices Paired); said=0; i=0; result="No phone was paired"; allowed=
 	while [ $i -lt 360 ]; do
 		n=$(grep -ao '(yes/no)' $run/pair.log | wc -l)
-		if [ "$n" -gt $said ]; then said=$n; echo yes >&3; fi
-		if [ $((i % 4)) = 3 ] && [ "$(ctl devices Paired | wc -l)" -gt "$before" ]; then
-			done=1
-			for a in $(ctl devices Paired | awk '{print $2}'); do ctl trust "$a" > /dev/null; done
-			[ $((late = ${late:-0} + 1)) -lt 5 ] || break	# answer its last questions
+		if [ "$n" -gt $said ]; then
+			if [ -n "$allowed" ]; then		# what the phone may use, after the code
+				said=$n; echo yes >&3
+			elif [ ! -e $run/asked ]; then
+				rm -f $run/answer; touch $run/asked
+				code=$(sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' $run/pair.log | grep -ao 'passkey [0-9]*' | tail -n 1)
+				echo "${code#passkey }" | grep . > $run/code || echo none > $run/code
+			fi
+		fi
+		if [ -s $run/answer ]; then
+			a=$(cat $run/answer); rm -f $run/answer $run/code
+			if [ "$a" = yes ] && [ -e $run/asked ]; then allowed=1; said=$((said + 1)); echo yes >&3
+			else [ ! -e $run/asked ] || echo no >&3; result="Pairing stopped"; break; fi
+		fi
+		if [ -n "$allowed" ] && [ $((i % 4)) = 3 ]; then
+			for d in $(ctl devices Paired | awk '{print $2}'); do
+				case $before in *"$d"*) continue ;; esac
+				ctl trust "$d" > /dev/null; result="Paired"
+			done
+			[ "$result" != Paired ] || [ $((late = ${late:-0} + 1)) -lt 5 ] || break
+			[ $((tries = ${tries:-0} + 1)) -lt 20 ] || break
 		fi
 		sleep 0.5; i=$((i + 1))
 	done
 	printf 'discoverable off\npairable off\n' >&3; sleep 1; echo quit >&3; exec 3>&-
-	[ -n "$done" ] && echo "Paired" || fail "No phone paired"
+	rm -f $run/pairing $run/code $run/asked $run/answer $run/in
+	echo "$result"; [ "$result" = Paired ]
+	;;
+on)	# like start, and again after every restart of the clock
+	mkdir -p /etc/clock && touch /etc/clock/bluetooth; exec "$0" start
+	;;
+off)
+	rm -f /etc/clock/bluetooth; exec "$0" stop
 	;;
 status)
 	[ -e $run/on ] && up || { echo off; exit 0; }
@@ -121,10 +164,10 @@ forget)
 	for a in $(ctl devices Paired | awk '{print $2}'); do ctl remove "$a" > /dev/null; done; echo "Forgotten"
 	;;
 stop)
-	for n in amplifier player audio daemon chip; do
+	for n in watch amplifier player audio daemon chip; do
 		[ ! -s $run/$n.pid ] || kill -9 -- "-$(cat $run/$n.pid)" 2>/dev/null
 	done
 	/clock-sound amp off; rm -rf /run/bluetooth; echo "Bluetooth is off"
 	;;
-*)	sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 1 ;;
+*)	sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

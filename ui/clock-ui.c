@@ -100,12 +100,32 @@ static const struct glyph *find(const struct font *f, int code)
 	return NULL;
 }
 
+/* The next character of UTF-8 text; characters the font lacks become a "?". */
+static const struct glyph *next_glyph(const struct font *f, const char **s)
+{
+	const unsigned char *p = (const unsigned char *)*s;
+	int more = p[0] >= 0xf0 ? 3 : p[0] >= 0xe0 ? 2 : p[0] >= 0xc0 ? 1 : 0;
+	int code = more ? p[0] & (0x3f >> more) : p[0];
+	const struct glyph *g;
+
+	for (p++; more-- && (*p & 0xc0) == 0x80; p++)
+		code = code << 6 | (*p & 0x3f);
+	*s = (const char *)p;
+	switch (code) {
+	case 0xa0: code = ' '; break;		/* no-break space */
+	case 0x2010 ... 0x2015: code = '-'; break;
+	case 0xb7: case 0x2022: code = '-'; break;
+	}
+	g = find(f, code);
+	return g ? g : find(f, '?');
+}
+
 static int width(const struct font *f, const char *s)
 {
 	int w = 0;
 
-	for (; *s; s++) {
-		const struct glyph *g = find(f, *s);
+	while (*s) {
+		const struct glyph *g = next_glyph(f, &s);
 
 		w += g ? g->adv : 0;
 	}
@@ -115,8 +135,8 @@ static int width(const struct font *f, const char *s)
 /* y is the baseline. */
 static void text(const struct font *f, int x, int y, const char *s, uint32_t c)
 {
-	for (; *s; s++) {
-		const struct glyph *g = find(f, *s);
+	while (*s) {
+		const struct glyph *g = next_glyph(f, &s);
 
 		if (!g)
 			continue;
@@ -126,6 +146,25 @@ static void text(const struct font *f, int x, int y, const char *s, uint32_t c)
 				    f->data[g->off + j * g->w + i]);
 		x += g->adv;
 	}
+}
+
+/* The text, or as much of it as fits with "..." after it. */
+static const char *fit(const struct font *f, const char *s, int most)
+{
+	static char t[256];
+	int n;
+
+	snprintf(t, sizeof(t) - 4, "%s", s);
+	n = strlen(t);
+	while (n && width(f, t) > most) {
+		do
+			n--;
+		while (n && (s[n] & 0xc0) == 0x80);
+		while (n && s[n - 1] == ' ')
+			n--;
+		strcpy(t + n, "\xe2\x80\xa6");
+	}
+	return t;
 }
 
 static void centred(const struct font *f, int x, int y, const char *s, uint32_t c)
@@ -194,18 +233,6 @@ static void screen_on(int on)
 	}
 }
 
-static void light_init(void)
-{
-	char s[32];
-
-	if (read_line(LIGHT "max_brightness", s, sizeof(s)))
-		light_max = atoi(s);
-	if (light_max > 0 && read_line(LIGHT "brightness", s, sizeof(s)))
-		level = atoi(s) * 100 / light_max;
-	else
-		level = 100;
-}
-
 static void light_set(int percent)
 {
 	level = percent < 5 ? 5 : percent > 100 ? 100 : percent;
@@ -219,6 +246,32 @@ static void light_set(int percent)
 		}
 	} else {
 		dim = 256 * level / 100;
+	}
+}
+
+static void light_init(void)
+{
+	char s[32];
+
+	if (read_line(LIGHT "max_brightness", s, sizeof(s)))
+		light_max = atoi(s);
+	if (light_max > 0 && read_line(LIGHT "brightness", s, sizeof(s)))
+		level = atoi(s) * 100 / light_max;
+	else
+		level = 100;
+	if (read_line("/etc/clock/brightness", s, sizeof(s)) && atoi(s) > 0)
+		light_set(atoi(s));
+}
+
+static void light_save(void)
+{
+	FILE *f;
+
+	mkdir("/etc/clock", 0755);
+	f = fopen("/etc/clock/brightness", "w");
+	if (f) {
+		fprintf(f, "%d\n", level);
+		fclose(f);
 	}
 }
 
@@ -418,6 +471,19 @@ static void fan(int x, int y, int on, uint32_t colour)
 		}
 }
 
+/* Like system(), but it always takes this system's shell. */
+static void shell(const char *command)
+{
+	pid_t pid = fork();
+
+	if (!pid) {
+		execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
 /* ---- volume ---- */
 
 #define LOUDEST 15		/* steps of 2 dB; 0 is silent */
@@ -441,8 +507,7 @@ static void volume_set(int to)
 		return;
 	volume = to;
 	snprintf(s, sizeof(s), "/clock-sound volume %d > /dev/null 2>&1", volume);
-	if (system(s))
-		return;			/* no speaker in this image */
+	shell(s);
 }
 
 /* ---- updates ---- */
@@ -488,10 +553,75 @@ static int can_install(void)
 	return !installed() && read_line("/run/disk", s, sizeof(s)) && !strcmp(s, "possible");
 }
 
+/* ---- Bluetooth: /clock-bluetooth does the work and leaves its state in files ---- */
+
+#define BT "/run/bluetooth/"
+
+static struct {
+	int playing, position, length;		/* seconds */
+	time_t read;
+	char app[64], title[200], artist[200], album[200], device[100];
+} song;
+static int bt_on, bt_pairing, bt_busy;		/* bt_busy: waiting for it to turn on or off */
+static time_t bt_since;
+static char bt_code[16], bt_message[100];
+
+/* Run in the background, also when this screen is left. */
+static void run(const char *command)
+{
+	char s[200];
+
+	snprintf(s, sizeof(s), "setsid sh -c '%s' > /dev/null 2>&1 < /dev/null &", command);
+	shell(s);
+}
+
+static void bt_read(void)
+{
+	char s[256];
+	FILE *f = fopen(BT "now", "r");
+	int on = !access(BT "ready", F_OK);
+
+	if (on != bt_on || time(NULL) > bt_since + 40)
+		bt_busy = 0;
+	bt_on = on;
+	bt_pairing = !access(BT "pairing", F_OK);
+	read_line(BT "code", bt_code, sizeof(bt_code));
+	read_line("/run/bluetooth.message", bt_message, sizeof(bt_message));
+	memset(&song, 0, sizeof(song));
+	read_line(BT "device", song.device, sizeof(song.device));
+	while (f && fgets(s, sizeof(s), f)) {
+		char *v = strchr(s, ' ');
+
+		s[strcspn(s, "\n")] = 0;
+		if (!v)
+			continue;
+		*v++ = 0;
+		if (!strcmp(s, "app"))
+			snprintf(song.app, sizeof(song.app), "%s", v);
+		else if (!strcmp(s, "title"))
+			snprintf(song.title, sizeof(song.title), "%s", v);
+		else if (!strcmp(s, "artist"))
+			snprintf(song.artist, sizeof(song.artist), "%s", v);
+		else if (!strcmp(s, "album"))
+			snprintf(song.album, sizeof(song.album), "%s", v);
+		else if (!strcmp(s, "position"))
+			song.position = atoi(v) / 1000;
+		else if (!strcmp(s, "length"))
+			song.length = atoi(v) / 1000;
+		else if (!strcmp(s, "status"))
+			song.playing = !strcmp(v, "playing");
+		else if (!strcmp(s, "read"))
+			song.read = atol(v);
+	}
+	if (f)
+		fclose(f);
+}
+
 /* ---- screens ---- */
 
-enum screen { HOME, MENU, FACES, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
-enum action { NONE, GO_HOME, GO_MENU, GO_FACES, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
+enum screen { HOME, MENU, FACES, SONG, BLUETOOTH, LIGHTS, WIFI, KEYS, JOIN, INFO, UPDATE, SETUP, RESTART, CONSOLE };
+enum action { NONE, GO_HOME, GO_MENU, GO_FACES, GO_BLUETOOTH, GO_SONG, BT_SWITCH, BT_PAIR,
+	      BT_YES, BT_NO, PREVIOUS, PLAY, NEXT, GO_LIGHTS, GO_WIFI, GO_INFO, GO_CONSOLE, GO_RESTART, DO_RESTART,
 	      GO_UPDATE, INSTALL, GO_SETUP, CONTINUE, ERASE_ANDROID, SLIDER, VOLUME, RESCAN, NEXT_PAGE, SHOW, SHIFT, LAYER, ERASE, CONNECT, RETRY,
 	      SET_FACE = 0x80, PICK = 0x100, KEY = 0x200 };
 
@@ -503,6 +633,8 @@ struct button { int x, y, w, h; char label[16]; int act; uint32_t col, down; };
 
 static enum screen now = HOME;
 static time_t menu_until;		/* the menu closes by itself */
+static time_t quiet_since;		/* no music since then */
+static int song_seen;			/* the song's screen has opened for this music */
 
 /* ---- clock faces ---- */
 
@@ -690,7 +822,7 @@ static int over;			/* and whether it is still on it */
 static void button(int x, int y, int w, int h, const char *label, int act)
 {
 	int red = act == DO_RESTART || act == ERASE_ANDROID;
-	int blue = act == CONNECT || act == INSTALL || act == CONTINUE;
+	int blue = act == CONNECT || act == INSTALL || act == CONTINUE || act == BT_YES;
 	struct button *b = &buttons[n_buttons++];
 
 	*b = (struct button){ x, y, w, h, "", act, red ? RED : blue ? 0x2f6fc4 : CARD,
@@ -711,15 +843,38 @@ static void layout(void)
 	switch (now) {
 	case HOME:
 		button(0, 0, 130, 110, "", GO_MENU);
+		if (song.playing)
+			button(590, 0, 110, 110, "", GO_SONG);
 		break;
 	case MENU:
-		button(12, 14, 300, 70, "Clock face", GO_FACES);
-		button(12, 90, 300, 70, "Settings", GO_LIGHTS);
-		button(12, 166, 300, 70, "Wi-Fi", GO_WIFI);
-		button(12, 242, 300, 70, "Info", GO_INFO);
-		button(12, 318, 300, 70, "Console", GO_CONSOLE);
-		button(12, 394, 300, 70, "Restart", GO_RESTART);
+		button(12, 10, 300, 61, "Clock face", GO_FACES);
+		button(12, 76, 300, 61, "Settings", GO_LIGHTS);
+		button(12, 142, 300, 61, "Wi-Fi", GO_WIFI);
+		button(12, 208, 300, 61, "Bluetooth", GO_BLUETOOTH);
+		button(12, 274, 300, 61, "Info", GO_INFO);
+		button(12, 340, 300, 61, "Console", GO_CONSOLE);
+		button(12, 406, 300, 61, "Restart", GO_RESTART);
 		button(340, 0, 460, 480, "", GO_HOME);	/* beside it: close */
+		break;
+	case SONG:
+		button(0, 0, 200, 110, "", GO_HOME);
+		button(235, 384, 100, 80, " ", PREVIOUS);
+		button(350, 384, 100, 80, " ", PLAY);
+		button(465, 384, 100, 80, " ", NEXT);
+		break;
+	case BLUETOOTH:
+		if (bt_code[0]) {
+			button(90, 350, 290, 96, "No", BT_NO);
+			button(420, 350, 290, 96, "Yes", BT_YES);
+			break;
+		}
+		button(60, 376, 210, 80, "Back", GO_HOME);
+		if (!bt_busy && !bt_pairing)
+			button(295, 376, 210, 80, bt_on ? "Turn off" : "Turn on", BT_SWITCH);
+		if (!bt_busy && bt_on && !bt_pairing)
+			button(530, 376, 210, 80, "Pair phone", BT_PAIR);
+		if (bt_pairing)
+			button(295, 376, 210, 80, "Stop", BT_NO);
 		break;
 	case FACES:
 		for (int i = 0; i < N_FACES; i++)
@@ -828,19 +983,6 @@ static const struct button *hit(int x, int y)
 	return best;
 }
 
-/* Text of a network name: this font has only ASCII. */
-static const char *plain(const char *s)
-{
-	static char t[34];
-	int n = 0;
-
-	for (; *s && n < 32; s++)
-		if ((*s & 0xc0) != 0x80)	/* one mark for each UTF-8 character */
-			t[n++] = *s >= 32 && *s < 127 ? *s : '?';
-	t[n] = 0;
-	return t;
-}
-
 static void draw_wifi(void)
 {
 	char s[64];
@@ -859,7 +1001,7 @@ static void draw_wifi(void)
 		box(40, y, 720, 64, 18, down ? PRESSED : CARD);
 
 		fan(88, y + 48, bars(n->signal), on ? ACCENT : WHITE);
-		text(&small, 136, y + 41, plain(n->ssid), WHITE);
+		text(&small, 136, y + 41, fit(&small, n->ssid, 380), WHITE);
 		snprintf(s, sizeof(s), "%s", on ? "Connected" : n->locked ? "Password" : "Open");
 		text(&small, 736 - width(&small, s), y + 41, s, on ? ACCENT : GREY);
 	}
@@ -870,7 +1012,7 @@ static void draw_keys(void)
 	char s[80];
 	int n = strlen(password);
 
-	snprintf(s, sizeof(s), "Password for %s", plain(chosen.ssid));
+	snprintf(s, sizeof(s), "Password for %s", fit(&small, chosen.ssid, 380));
 	text(&small, 40, 38, s, GREY);
 	box(40, 52, 600, 58, 14, CARD);
 	if (reveal)
@@ -891,7 +1033,7 @@ static void draw_join(void)
 	char s[80];
 
 	snprintf(s, sizeof(s), result > 0 ? "Connected to %s" : result ? "Could not connect to %s" :
-		 "Connecting to %s", plain(chosen.ssid));
+		 "Connecting to %s", fit(&mid, chosen.ssid, 460));
 	centred(width(&mid, s) > 740 ? &small : &mid, W / 2, 130, s, WHITE);
 	if (result) {
 		centred(&small, W / 2, 190, message[0], GREY);
@@ -977,6 +1119,97 @@ static void draw_update(void)
 		centred(&small, W / 2, 330, "Please leave the clock on.", GREY);
 }
 
+/* A triangle pointing right (way 1) or left (-1); x, y: its middle. */
+static void triangle(int x, int y, int size, int way, uint32_t c)
+{
+	for (int i = -size; i <= size; i++) {
+		int half = (size - i) * 11 / 20;	/* i: towards the point */
+
+		for (int j = -half; j <= half; j++)
+			put(x + way * i, y + j, c, abs(j) == half ? 150 : 255);
+	}
+}
+
+static void draw_song(void)
+{
+	int at = song.position + (song.playing && song.read ? time(NULL) - song.read : 0);
+	const char *name = song.title[0] ? song.title : "Music";
+	char s[200];
+	time_t t = time(NULL);
+
+	if (song.length && at > song.length)
+		at = song.length;
+	strftime(s, sizeof(s), "%H:%M", localtime(&t));
+	text(&mid, 34, 62, s, GREY);
+	snprintf(s, sizeof(s), "%s%s%s", song.app, song.app[0] && song.device[0] ? " - " : "", song.device);
+	text(&small, 766 - width(&small, fit(&small, s, 540)), 58, fit(&small, s, 540), ACCENT);
+	if (width(&title, name) <= 720)
+		centred(&title, W / 2, 180, name, WHITE);
+	else
+		centred(&mid, W / 2, 176, fit(&mid, name, 720), WHITE);
+	centred(&mid, W / 2, 238, fit(&mid, song.artist, 720), 0xc8ccd2);
+	centred(&small, W / 2, 282, fit(&small, song.album, 720), GREY);
+	if (song.length) {
+		box(110, 322, 580, 8, 4, CARD);
+		box(110, 322, 8 + 572 * at / song.length, 8, 4, ACCENT);
+		snprintf(s, sizeof(s), "%d:%02d", at / 60, at % 60);
+		text(&small, 110, 362, s, GREY);
+		snprintf(s, sizeof(s), "%d:%02d", song.length / 60, song.length % 60);
+		text(&small, 690 - width(&small, s), 362, s, GREY);
+	}
+}
+
+/* The pictures on the song's buttons, drawn over them. */
+static void draw_song_buttons(void)
+{
+	triangle(285, 424, 16, -1, WHITE);
+	box(264, 407, 6, 34, 2, WHITE);
+	if (song.playing) {
+		box(385, 404, 10, 40, 3, WHITE);
+		box(405, 404, 10, 40, 3, WHITE);
+	} else {
+		triangle(402, 424, 20, 1, WHITE);
+	}
+	triangle(515, 424, 16, 1, WHITE);
+	box(530, 407, 6, 34, 2, WHITE);
+}
+
+static void draw_bluetooth(void)
+{
+	char s[200];
+
+	if (bt_code[0]) {
+		int plain = !strcmp(bt_code, "none");
+
+		centred(&mid, W / 2, 80, plain ? "A phone wants to pair" : "Is this the code on your phone?", WHITE);
+		if (!plain)
+			centred(&title, W / 2, 200, bt_code, ACCENT);
+		centred(&small, W / 2, 280, plain ? "Allow it only if this is your phone." :
+			"If it is another code, or not your phone, choose No.", GREY);
+		return;
+	}
+	centred(&mid, W / 2, 80, "Bluetooth", WHITE);
+	if (bt_busy) {
+		centred(&small, W / 2, 170, bt_on ? "Turning off..." : "Turning on...", GREY);
+	} else if (!bt_on) {
+		centred(&small, W / 2, 170, "It is off. Turn it on to use the clock as a", GREY);
+		centred(&small, W / 2, 206, "speaker for your phone.", GREY);
+	} else if (bt_pairing) {
+		centred(&small, W / 2, 170, "In your phone's Bluetooth settings, choose", GREY);
+		centred(&mid, W / 2, 230, "Mi Smart Clock", ACCENT);
+		centred(&small, W / 2, 286, "It is visible for 3 minutes.", GREY);
+	} else if (song.device[0]) {
+		snprintf(s, sizeof(s), "Connected to %s", song.device);
+		centred(&small, W / 2, 170, fit(&small, s, 720), WHITE);
+		centred(&small, W / 2, 210, "Play music on it, and it comes out here.", GREY);
+	} else {
+		centred(&small, W / 2, 170, "It is on. No phone is connected.", GREY);
+		centred(&small, W / 2, 206, "Choose \"Mi Smart Clock\" on a phone you have paired.", GREY);
+	}
+	if (!bt_busy && !bt_pairing)
+		centred(&small, W / 2, 310, fit(&small, bt_message, 720), GREY);
+}
+
 static void draw_setup(void)
 {
 	static const char *const title[] = {
@@ -1041,6 +1274,18 @@ static void draw(int all)
 		return;
 	if (now == MENU && time(NULL) > menu_until)
 		now = HOME;
+	bt_read();
+	if (song.playing)
+		quiet_since = time(NULL);
+	else if (song_seen && time(NULL) > quiet_since + 60)
+		song_seen = 0;
+	/* Music opens its screen by itself, once; it closes a minute after the music. */
+	if (now == HOME && song.playing && !song_seen) {
+		song_seen = 1;
+		now = SONG;
+	}
+	if (now == SONG && (!song_seen || !song.device[0]))
+		now = HOME;
 	layout();
 	if (now == FACES)
 		draw_thumbs();
@@ -1055,6 +1300,8 @@ static void draw(int all)
 			fan(738, 62, bars(dbm), GREY);
 		if (now == HOME) {
 			menu_icon(face == NIGHT ? 0x4a100a : GREY);
+			if (song.playing)
+				triangle(660, 50, 15, 1, face == NIGHT ? 0x4a100a : ACCENT);
 			break;
 		}
 		for (int i = 0; i < W; i++)	/* the face goes into the background */
@@ -1064,6 +1311,12 @@ static void draw(int all)
 		break;
 	case FACES:
 		draw_faces();
+		break;
+	case SONG:
+		draw_song();
+		break;
+	case BLUETOOTH:
+		draw_bluetooth();
 		break;
 	case LIGHTS: {
 		snprintf(s, sizeof(s), "Brightness %d%%", level);
@@ -1111,10 +1364,12 @@ static void draw(int all)
 			else
 				centred(&small, b->x + b->w / 2, b->y + b->h / 2 + 9, b->label, WHITE);
 		}
+	if (now == SONG)
+		draw_song_buttons();
 	/* An update: a dot on the menu icon, then on Info, then on Update */
 	if (((now == HOME && face != NIGHT) || now == MENU || now == INFO) && update_waiting())
 		box(now == HOME ? 82 : now == MENU ? 278 : can_install() ? 482 : 602,
-		    now == HOME ? 30 : now == MENU ? 270 : 386, 14, 14, 7, ACCENT);
+		    now == HOME ? 30 : now == MENU ? 297 : 386, 14, 14, 7, ACCENT);
 	if (time(NULL) < volume_until && now != LIGHTS)
 		draw_volume();
 	if (dark && light_max <= 0)	/* no light to turn off */
@@ -1217,6 +1472,23 @@ static void act(int a)
 		now = MENU;
 		break;
 	case GO_FACES: now = FACES; break;
+	case GO_SONG: now = SONG; break;
+	case GO_BLUETOOTH:
+		unlink("/run/bluetooth.message");
+		now = BLUETOOTH;
+		break;
+	case BT_SWITCH:
+		bt_busy = 1;
+		bt_since = time(NULL);
+		run(bt_on ? "/clock-bluetooth off > /run/bluetooth.message 2>&1" :
+			    "/clock-bluetooth on > /run/bluetooth.message 2>&1");
+		break;
+	case BT_PAIR: run("/clock-bluetooth pair > /run/bluetooth.message 2>&1"); break;
+	case BT_YES: run("echo yes > " BT "answer; rm -f " BT "code"); break;
+	case BT_NO: run("echo no > " BT "answer; rm -f " BT "code"); break;
+	case PREVIOUS: run("bluetoothctl player.previous"); break;
+	case NEXT: run("bluetoothctl player.next"); break;
+	case PLAY: run(song.playing ? "bluetoothctl player.pause" : "bluetoothctl player.play"); break;
 	case GO_HOME:
 		job_stop();
 		now = HOME;
@@ -1311,6 +1583,8 @@ static void finger(int what, int x, int y)
 	if (held && held->act == SLIDER) {
 		if (what >= 0)
 			light_set((x - TRACK_X) * 100 / TRACK_W);
+		else
+			light_save();
 	} else if (held && held->act == VOLUME) {
 		if (what >= 0)
 			volume_set(((x - TRACK_X) * LOUDEST + TRACK_W / 2) / TRACK_W);

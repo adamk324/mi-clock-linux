@@ -170,6 +170,8 @@ if device soc/consys@18070000; then
 			apk add $(cat /packages /packages-disk) && cat /packages /packages-disk > /etc/clock/packages
 			! device sound || sound
 		fi
+		# It shares the Wi-Fi chip, which is awake by now
+		[ ! -e /etc/clock/bluetooth ] || /clock-bluetooth start > /run/bluetooth.message 2>&1 < /dev/null &
 		# Look for updates a minute later, then every 6 hours. The interface shows it.
 		sleep 60
 		while :; do /clock-update check > /run/update.new 2>&1 && mv /run/update.new /run/update; sleep 21600; done
@@ -224,7 +226,19 @@ if word ui-taps; then	# play taps into a pipe, one every 2 seconds
 		for l in "Downloading the system" "Writing the system" "Erasing Android" "Copying Linux" "Done"; do echo "$l"; sleep 3; done
 	X
 	printf '#!/bin/sh\nmkdir -p /etc/clock; echo "$2" > /etc/clock/volume\n' > /clock-sound
-	chmod +x /wifi-scan /wifi-connect /clock-update /clock-disk /clock-sound; echo "new 99" > /run/update; echo possible > /run/disk
+	cat > /clock-bluetooth <<-'X'
+		#!/bin/sh
+		r=/run/bluetooth
+		case $1 in
+		on)	sleep 1; mkdir -p $r; touch $r/ready; echo "Bluetooth is on" ;;
+		off)	sleep 1; rm -rf $r; echo "Bluetooth is off" ;;
+		pair)	touch $r/pairing; sleep 2; echo 784028 > $r/code
+			while [ ! -s $r/answer ]; do sleep 0.2; done; sleep 1; rm -f $r/pairing $r/code
+			echo "Test phone" > $r/device; echo Paired; sleep 2
+			printf 'app Spotify\nstatus playing\ntitle Árvíztűrő tükörfúrógép\nartist Příliš žluťoučký kůň\nalbum Zażółć gęślą jaźń (Deluxe Edition) – a rather long name for an album, longer than fits\nposition 61000\nlength 215000\nread %s\n' "$(date +%s)" > $r/now ;;
+		esac
+	X
+	chmod +x /wifi-scan /wifi-connect /clock-update /clock-disk /clock-sound /clock-bluetooth; echo "new 99" > /run/update; echo possible > /run/disk
 	event() {	# type, code, value: a struct input_event with time 0
 		z='\0\0\0\0\0\0\0\0'
 		printf "$z$z\\$(printf %o "$1")\\0\\$(printf %o $(($2 & 255)))\\$(printf %o $(($2 >> 8)))\\$(printf %o $(($3 & 255)))\\$(printf %o $(($3 >> 8)))\\0\\0"
