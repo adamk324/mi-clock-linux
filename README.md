@@ -44,6 +44,10 @@ code on both screens. Music opens a page with the song, artist, app and phone, a
 to pause and skip. The chip announces Secure Connections, but no data gets through with it,
 so it is switched off. The clock is only visible while it pairs, for 3 minutes at most.
 
+**Your PC's mouse and keyboard:** `clock-control.bat` opens a window on Windows that passes them
+to the clock over the USB cable: to the desktop after a click into it, until F12, and on the
+clock face as taps. Keys can be held, which the keyboard on the screen cannot do.
+
 **Desktop:** **Desktop** in the menu opens LXQt, or installs it first (670 MB). "LXQt
 (GPU)" is the same with the windows put together by the GPU ([gpu/](gpu/README.md)); a picture
 in `/root/background.jpg` becomes its background. JWM, IceWM and
