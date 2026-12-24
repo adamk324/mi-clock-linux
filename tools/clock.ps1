@@ -6,7 +6,7 @@ $dev = Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'USB%VID_1D6B&PID_
 if (-not $dev) { Write-Error 'The clock is not on USB.'; exit 1 }
 $null = $dev.Name -match '\((COM\d+)\)'
 $port = New-Object IO.Ports.SerialPort $matches[1], 115200
-$port.DtrEnable = $true; $port.RtsEnable = $true; $port.WriteTimeout = 3000
+$port.ReadBufferSize = 4MB; $port.DtrEnable = $true; $port.RtsEnable = $true; $port.WriteTimeout = 3000
 $id = Get-Random -Minimum 100000 -Maximum 999999
 try {
     $port.Open()
@@ -19,7 +19,7 @@ try {
         $text += $port.ReadExisting(); Start-Sleep -Milliseconds 50
     }
 } finally { $port.Close() }
-$done = $text -match "(?s)BEGIN$id\r?\n(.*?)(/ # (\x1b\[6n)?)?END$id (\d+)"
+$done = $text -match "(?s)BEGIN$id\r?\n(.*?)(/[^\r\n]* # (\x1b\[6n)?)?END$id (\d+)"
 if (-not $done) { Write-Output $text; Write-Error 'No complete answer in time.'; exit 1 }
 Write-Output $matches[1].TrimEnd()
 exit [int]$matches[4]
