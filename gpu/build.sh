@@ -8,6 +8,7 @@ cd "$(dirname "$0")"
 apk add --no-cache build-base meson ninja git curl patch bash pkgconf python3 py3-mako py3-yaml py3-packaging py3-ply \
 	bison flex libdrm-dev expat-dev zlib-dev zlib-static zstd-dev zstd-static elfutils-dev libxml2-dev linux-headers \
 	vulkan-loader-dev vulkan-headers glslang spirv-tools-dev \
+	wayland-dev wayland-protocols libx11-dev libxcb-dev libxshmfence-dev libxrandr-dev libxext-dev libxfixes-dev \
 	llvm20 llvm20-dev llvm20-static clang20 clang20-dev clang20-static lld20 libclc-dev spirv-llvm-translator-dev
 export PATH="/usr/lib/llvm20/bin:$PATH"
 mkdir -p ../out/gpu && cd ../out/gpu
@@ -25,17 +26,18 @@ for p in 0001-pvr-Support-the-v1-simple-internal-parameter-format.patch \
 	0010-pvr-Don-t-write-the-ISP-tag-for-opaque-objects-that-.patch; do
 	curl -fsSL "https://raw.githubusercontent.com/leow149/trimui-a133-mainline-port/$PORT/patches/mesa/$p" | patch -p1 -s
 done
-options="--buildtype=release -Dvulkan-drivers=imagination -Dgallium-drivers= -Dplatforms= -Dglx=disabled
+options="--buildtype=release -Dvulkan-drivers=imagination -Dgallium-drivers= -Dglx=disabled
 	-Degl=disabled -Dgbm=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dvalgrind=disabled
 	-Dlibunwind=disabled -Dbuild-tests=false"
 # First Mesa's own compilers for the shaders it brings along; only they need LLVM.
-meson setup ../tools $options -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dprecomp-compiler=enabled -Dinstall-precomp-compiler=true
+meson setup ../tools $options -Dplatforms= -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dprecomp-compiler=enabled -Dinstall-precomp-compiler=true
 ninja -C ../tools src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 \
 	src/imagination/pco/uscgen/pco_clc src/imagination/pdsc/pdsc_precomp
 mkdir -p ../bin && cp ../tools/src/compiler/clc/mesa_clc ../tools/src/compiler/spirv/vtn_bindgen2 \
 	../tools/src/imagination/pco/uscgen/pco_clc ../tools/src/imagination/pdsc/pdsc_precomp ../bin/
 export PATH="$(cd ../bin && pwd):$PATH"
-meson setup ../build $options -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system
+# Window support, or every OpenGL program with a window crashes in Zink.
+meson setup ../build $options -Dplatforms=wayland,x11 -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system
 ninja -C ../build src/imagination/vulkan/libvulkan_powervr_mesa.so
 cd ..
 glslangValidator -V --vn vert_spv -o vert.h ../../gpu/first.vert
