@@ -7,7 +7,7 @@ MT8167, 4x Cortex-A35, 1 GiB RAM, 800x480 screen), started from RAM.
 runs on all four CPU cores with 980 MiB of RAM and starts in under a second. It has
 a touch interface with a clock face, brightness, Wi-Fi, system information, the
 text console and restart. It takes the time from the clock's own time chip, gives a
-root shell over the USB cable, and is on Wi-Fi about two seconds after the start;
+root shell over the USB cable, and has Wi-Fi ready about two seconds after the start;
 networks are joined with an on-screen keyboard. The longest run so far is 23
 minutes.
 
